@@ -21,6 +21,7 @@ import nacl from 'tweetnacl';
 import { receiptSignerFromBytes, rpcChain, type DailyRate, type LedgerEntry, type PriceSample, type ReceiptSigner } from '@agent402-dev/pay-server';
 import { paidRouteHandler, storageLedger } from '@agent402-dev/pay-server/route';
 import { baseOption, type BaseEnv } from './base.js';
+import { WELL_KNOWN_X402_PATH, wellKnownX402 } from './well-known.js';
 import { expiredRateKeys, preqGate, preqOn, preqRateBook, rateSampleDue, type PreqEnv } from './preq.js';
 import type { DiscoveryConfig } from '@agent402-dev/pay-server/discovery';
 
@@ -251,6 +252,11 @@ export default {
     const { seller, jobs } = v2 ? serviceV2(env) : service(env);
     const r = await jobs.handle(req);
     if (r) return r;
+    // x402 discovery fan-out (well-known.ts): only with the x402 route on; otherwise this path is the 404 below
+    if (route && req.method === 'GET' && new URL(req.url).pathname === WELL_KNOWN_X402_PATH) {
+      const body = wellKnownX402(env.X402_PRICE_USD, env.PUBLIC_ORIGIN || new URL(req.url).origin);
+      if (body) return Response.json(body, { headers: { 'cache-control': 'max-age=300' } });
+    }
     if (req.method === 'GET' && new URL(req.url).pathname === '/llms.txt') {
       const origin = env.PUBLIC_ORIGIN || new URL(req.url).origin;
       return new Response(llmsTxt(env, origin, seller.seller, v2, !!route), { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'max-age=300' } });

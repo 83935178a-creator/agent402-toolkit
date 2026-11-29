@@ -163,9 +163,10 @@ export async function check402Url(url: string, o: CheckOptions = {}, fetchImpl: 
 }
 
 /** Text report: one line per finding, "fix" first */
-export function formatFindings(list: Finding[], checked?: { method: 'GET' | 'POST'; url: string }): string {
+export function formatFindings(list: Finding[], checked?: { method: 'GET' | 'POST'; url: string; discovery?: boolean }): string {
   const order: Level[] = ['fix', 'note', 'ok'];
   const lines = [...list].sort((a, b) => order.indexOf(a.level) - order.indexOf(b.level)).map((x) => `${x.level.padEnd(4)} ${x.message}`);
+  if (checked?.discovery) lines.unshift(`Also read ${new URL(checked.url).origin}/openapi.json and /.well-known/x402 (GET, no payment header).`);
   if (checked) lines.unshift(`Checked ${checked.method} ${checked.url} without a payment header.`);
   const fixes = list.filter((x) => x.level === 'fix').length;
   lines.push(fixes ? `${fixes} thing(s) to fix before buyers' agents can pay.` : 'Nothing to fix found. Nothing was signed or paid.');
@@ -184,14 +185,125 @@ export function errorJson(url: string, message: string): string {
   return JSON.stringify({ url, fixes: null, error: message, findings: [], signedOrPaid: false }, null, 2);
 }
 
-export interface CheckArgs { url: string; method: 'GET' | 'POST'; body?: string; json: boolean }
+// --- discovery documents (queue 240) ---
+// x402scan reads /openapi.json first (an `x-payment-info` on each paid operation), then GET /.well-known/x402
+// (version 1, absolute resource URLs); the 402 itself stays authoritative (Merit-Systems/x402scan docs/DISCOVERY.md, read 2026-11-29).
+// Read only: two GET requests to the same origin, no payment header, nothing signed or paid.
+
+/** One discovery document answer; null when the request itself failed */
+export interface DocAnswer { status: number; body: string; location?: string | null }
+export interface DiscoveryAnswers { openapi: DocAnswer | null; wellKnown: DocAnswer | null }
+
+const DECIMAL = /^\d+(\.\d+)?$/;
+const OP_METHODS = ['get', 'post', 'put', 'patch', 'delete'];
+const isLocal = (h: string) => ['127.0.0.1', 'localhost'].includes(h);
+
+function readDoc(a: DocAnswer | null, path: string, code: string, out: Finding[]): Record<string, unknown> | null {
+  if (!a) { out.push(f('note', `${code}_unreadable`, `GET ${path} failed (network error or timeout).`)); return null; }
+  if ([301, 302, 303, 307, 308].includes(a.status)) { out.push(f('note', `${code}_redirect`, `GET ${path} answered HTTP ${a.status} (redirect to ${a.location ?? '?'}); serve it on this origin.`)); return null; }
+  if (a.status !== 200) { out.push(f('note', `${code}_missing`, `GET ${path} answered HTTP ${a.status}.`)); return null; }
+  let j: unknown;
+  try { j = JSON.parse(a.body); } catch { j = undefined; }
+  if (!isObj(j)) { out.push(f('fix', `${code}_json`, `GET ${path} answered 200 but the body is not a JSON object.`)); return null; }
+  return j;
+}
+
+function priceText(p: Record<string, unknown>): string | null {
+  if (p.currency !== 'USD') return null;
+  if (p.mode === 'fixed') return typeof p.amount === 'string' && DECIMAL.test(p.amount) && Number(p.amount) > 0 ? `fixed ${p.amount} USD` : null;
+  if (p.mode === 'dynamic') {
+    const ok = typeof p.min === 'string' && typeof p.max === 'string' && DECIMAL.test(p.min) && DECIMAL.test(p.max) && Number(p.min) <= Number(p.max) && Number(p.max) > 0;
+    return ok ? `dynamic ${p.min}–${p.max} USD` : null;
+  }
+  return null;
+}
+
+function inspectOpenapi(doc: Record<string, unknown>, reqPath: string): Finding[] {
+  const out: Finding[] = [];
+  const info = isObj(doc.info) ? doc.info : {};
+  const missing = [typeof doc.openapi !== 'string' && 'openapi', typeof info.title !== 'string' && 'info.title', typeof info.version !== 'string' && 'info.version', !isObj(doc.paths) && 'paths'].filter(Boolean);
+  if (missing.length) out.push(f('fix', 'openapi_fields', `openapi.json is missing ${missing.join(', ')}.`));
+  const paths = isObj(doc.paths) ? doc.paths : {};
+  const paidPaths = new Set<string>();
+  for (const [path, ops] of Object.entries(paths)) {
+    if (!isObj(ops)) continue;
+    for (const m of OP_METHODS) {
+      const op = ops[m];
+      if (!isObj(op) || !('x-payment-info' in op)) continue;
+      paidPaths.add(path);
+      const label = `${m.toUpperCase()} ${path}`;
+      const pi = isObj(op['x-payment-info']) ? op['x-payment-info'] : {};
+      const protocols = Array.isArray(pi.protocols) ? pi.protocols.filter((x): x is string => typeof x === 'string' && x.length > 0) : [];
+      if (!protocols.length) out.push(f('fix', 'payment_info_protocols', `${label}: x-payment-info.protocols is missing or empty (for example ["x402"]).`));
+      else if (!protocols.includes('x402')) out.push(f('note', 'payment_info_not_x402', `${label}: x-payment-info.protocols does not list "x402".`));
+      const price = isObj(pi.price) ? pi.price : null;
+      const text = price ? priceText(price) : null;
+      if (!text) out.push(f('fix', 'payment_info_price', `${label}: x-payment-info.price must be {mode: "fixed", currency: "USD", amount: "0.05"} or {mode: "dynamic", currency: "USD", min: "0.01", max: "1.00"} (dollars as decimal strings).`));
+      else if (price!.mode === 'fixed' && /^\d+$/.test(String(price!.amount)) && Number(price!.amount) >= 1000) out.push(f('note', 'payment_info_amount_units', `${label}: x-payment-info.price.amount is ${price!.amount} USD; this price is in dollars, not token units (the 402 amount is the one in token units).`));
+      const responses = isObj(op.responses) ? op.responses : {};
+      if (!('402' in responses)) out.push(f('fix', 'payment_info_no_402', `${label}: has x-payment-info but no "402" response in responses.`));
+      if (text && protocols.length) out.push(f('ok', 'payment_info', `${label}: x-payment-info ${protocols.join(', ')}, ${text}.`));
+    }
+  }
+  if (!paidPaths.size) out.push(f('note', 'openapi_no_payment_info', 'openapi.json has no operation with x-payment-info; discovery tools that read OpenAPI first will not see a paid route.'));
+  else if (!paidPaths.has(reqPath)) out.push(f('note', 'openapi_url_not_listed', `openapi.json does not mark ${reqPath} as paid (paid: ${[...paidPaths].join(', ')}).`));
+  return out;
+}
+
+function inspectWellKnown(doc: Record<string, unknown>, req: URL): Finding[] {
+  const out: Finding[] = [];
+  if (doc.version !== 1) out.push(f('fix', 'well_known_version', `/.well-known/x402 version is ${JSON.stringify(doc.version ?? null)}; expected 1.`));
+  const list = Array.isArray(doc.resources) ? doc.resources : null;
+  if (!list || !list.length || list.some((x) => typeof x !== 'string')) { out.push(f('fix', 'well_known_resources', '/.well-known/x402 resources must be a non-empty list of URLs.')); return out; }
+  let listed = false;
+  for (const r of list as string[]) {
+    let u: URL | null = null;
+    try { u = new URL(r); } catch { /* relative */ }
+    if (!u) { out.push(f('fix', 'well_known_resource_url', `/.well-known/x402 resource "${r}" is not a full URL.`)); continue; }
+    if (u.protocol !== 'https:' && !isLocal(u.hostname)) out.push(f('fix', 'well_known_resource_url', `/.well-known/x402 resource ${r} is not https.`));
+    if (u.hostname !== req.hostname) out.push(f('note', 'well_known_resource_host', `/.well-known/x402 resource ${r} is on another host.`));
+    if (u.origin === req.origin && u.pathname === req.pathname) listed = true;
+  }
+  out.push(f('ok', 'well_known', `/.well-known/x402 lists ${list.length} resource(s).`));
+  if (!listed) out.push(f('note', 'well_known_url_not_listed', `/.well-known/x402 does not list ${req.origin}${req.pathname}.`));
+  return out;
+}
+
+/** Findings for the two discovery documents of the paid URL's origin. Pure */
+export function inspectDiscovery(d: DiscoveryAnswers, requestUrl: string): Finding[] {
+  const req = new URL(requestUrl);
+  const out: Finding[] = [];
+  const oa = readDoc(d.openapi, '/openapi.json', 'openapi', out);
+  if (oa) out.push(...inspectOpenapi(oa, req.pathname));
+  const wk = readDoc(d.wellKnown, '/.well-known/x402', 'well_known', out);
+  if (wk) out.push(...inspectWellKnown(wk, req));
+  if (!oa && !wk) out.push(f('note', 'discovery_docs_missing', 'Neither /openapi.json nor /.well-known/x402 could be read. Discovery tools such as x402scan can still register this one URL from its 402 (with an input schema in extensions.bazaar).'));
+  return out;
+}
+
+/** GET /openapi.json and /.well-known/x402 on the paid URL's origin (redirects not followed, no payment header), then inspectDiscovery */
+export async function checkDiscoveryUrl(url: string, o: { timeoutMs?: number } = {}, fetchImpl: typeof fetch = fetch): Promise<Finding[]> {
+  let u: URL;
+  try { u = new URL(url); } catch { return [f('fix', 'url', 'Not a valid URL.')]; }
+  if (u.protocol !== 'https:' && !isLocal(u.hostname)) return [f('fix', 'url_http', 'Use the public https URL.')];
+  const get = async (path: string): Promise<DocAnswer | null> => {
+    try {
+      const res = await fetchImpl(new URL(path, u.origin).toString(), { method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(o.timeoutMs ?? 15_000) });
+      return { status: res.status, body: (await res.text().catch(() => '')).slice(0, 200_000), location: res.headers.get('location') };
+    } catch { return null; }
+  };
+  const [openapi, wellKnown] = [await get('/openapi.json'), await get('/.well-known/x402')];
+  return inspectDiscovery({ openapi, wellKnown }, url);
+}
+
+export interface CheckArgs { url: string; method: 'GET' | 'POST'; body?: string; json: boolean; discovery?: true }
 
 /** Parse the `check` arguments. A usage error comes back as { error } and no request is sent (exit 2) */
 export function parseCheckArgs(args: string[]): CheckArgs | { error: string } {
   const i = args.indexOf('--post');
   if (i >= 0 && args[i + 1] === undefined) return { error: '--post needs a JSON body.' };
-  const unknown = args.filter((a, k) => a.startsWith('--') && a !== '--post' && a !== '--json' && !(i >= 0 && k === i + 1));
-  if (unknown.length) return { error: `Unknown option ${unknown[0]}. Options: --post '<json body>', --json.` };
+  const unknown = args.filter((a, k) => a.startsWith('--') && a !== '--post' && a !== '--json' && a !== '--discovery' && !(i >= 0 && k === i + 1));
+  if (unknown.length) return { error: `Unknown option ${unknown[0]}. Options: --post '<json body>', --json, --discovery.` };
   const rest = args.filter((a, k) => !a.startsWith('--') && !(i >= 0 && k === i + 1));
   if (!rest.length) return { error: 'Give the paid URL to check.' };
   if (rest.length > 1) return { error: 'Give one URL per check.' };
@@ -202,13 +314,15 @@ export function parseCheckArgs(args: string[]): CheckArgs | { error: string } {
     try { v = JSON.parse(body); } catch { v = undefined; }
     if (v === null || typeof v !== 'object') return { error: `--post body is not a JSON object or array. Quote it for the shell, for example --post '{"wallet":"..."}'.` };
   }
-  return { url: rest[0]!, method: i >= 0 ? 'POST' : 'GET', body, json: args.includes('--json') };
+  return { url: rest[0]!, method: i >= 0 ? 'POST' : 'GET', body, json: args.includes('--json'), ...(args.includes('--discovery') ? { discovery: true as const } : {}) };
 }
 
-export const CHECK_HELP = `agent402-pay-server check <url> [--post '<json body>'] [--json]
+export const CHECK_HELP = `agent402-pay-server check <url> [--post '<json body>'] [--json] [--discovery]
   Sends one request to your paid URL (GET, or POST with --post) without any payment header,
   and reads the 402 answer the way an x402 buyer's agent will. Nothing is signed or paid; no key is read.
   --json prints the findings as JSON (for scripts and CI) instead of text.
   --post takes a JSON object or array (the input buyers will send); anything else is a usage error and nothing is sent.
+  --discovery also reads /openapi.json and /.well-known/x402 on the same origin (GET, no payment header)
+    the way discovery tools such as x402scan do: x-payment-info on paid operations, a 402 response, version 1 and full resource URLs.
   If the request itself fails, --json prints {"error": ..., "fixes": null}.
   Exit code 0 = nothing to fix, 1 = something to fix or the request failed, 2 = usage error.`;

@@ -2,7 +2,7 @@
 // @agent402-dev/pay-server command line: register (signed seller registration), check (read your 402 like a buyer, no wallet). The library itself is used from code (createPaymentGate).
 import { writeFileSync } from 'node:fs';
 import { buildRegistration, REGISTER_HELP } from './register.js';
-import { CHECK_HELP, check402Url, errorJson, findingsJson, formatFindings, parseCheckArgs } from './check402.js';
+import { CHECK_HELP, check402Url, checkDiscoveryUrl, errorJson, findingsJson, formatFindings, parseCheckArgs } from './check402.js';
 
 const [cmd, ...args] = process.argv.slice(2);
 if (cmd === 'register') {
@@ -24,7 +24,8 @@ if (cmd === 'register') {
   else {
     try {
       const list = await check402Url(a.url, a.method === 'POST' ? { method: 'POST', body: a.body } : {});
-      console.log(a.json ? findingsJson(a.url, list) : formatFindings(list, { method: a.method, url: a.url }));
+      if (a.discovery) list.push(...(await checkDiscoveryUrl(a.url)));
+      console.log(a.json ? findingsJson(a.url, list) : formatFindings(list, a.discovery ? { method: a.method, url: a.url, discovery: true } : { method: a.method, url: a.url }));
       process.exitCode = list.some((x) => x.level === 'fix') ? 1 : 0;
     } catch (e) {
       const m = `Request failed: ${(e as Error).message}`;

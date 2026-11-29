@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { describe, expect, it } from 'vitest';
 import { encodePaymentRequiredHeader } from '@x402/core/http';
-import { check402Url, CHECK_HELP, errorJson, findingsJson, formatFindings, inspect402, parseCheckArgs, type Answer } from '@agent402-dev/pay-server/check402';
+import { check402Url, CHECK_HELP, checkDiscoveryUrl, errorJson, findingsJson, formatFindings, inspect402, inspectDiscovery, parseCheckArgs, type Answer } from '@agent402-dev/pay-server/check402';
 
 const SOL = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp';
 const USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
@@ -153,5 +153,64 @@ describe('check arguments and output (queue 186, 187, 188)', () => {
     expect(out[0]).toBe(`Checked POST ${URL0} without a payment header.`);
     expect(out.at(-1)).toBe('Nothing to fix found. Nothing was signed or paid.');
     expect(formatFindings(list).split('\n')[0]).not.toMatch(/^Checked /);
+  });
+});
+
+describe('check --discovery (queue 240): /openapi.json and /.well-known/x402 the way x402scan reads them', () => {
+  const paidOp = (o: Record<string, unknown> = {}) => ({ responses: { '200': { description: 'ok' }, '402': { description: 'Payment required' } }, 'x-payment-info': { protocols: ['x402'], price: { mode: 'fixed', currency: 'USD', amount: '0.05' } }, ...o });
+  const oa = (paths: Record<string, unknown> = { '/paid': { get: paidOp() } }, o: Record<string, unknown> = {}) => ({ status: 200, body: JSON.stringify({ openapi: '3.1.0', info: { title: 't', version: '1' }, paths, ...o }) });
+  const wk = (b: unknown = { version: 1, resources: [URL0] }) => ({ status: 200, body: JSON.stringify(b) });
+  const dc = (openapi: unknown, wellKnown: unknown) => inspectDiscovery({ openapi: openapi as never, wellKnown: wellKnown as never }, URL0).map((x) => `${x.level}:${x.code}`);
+
+  it('well-formed documents have nothing to fix', () => {
+    const c = dc(oa(), wk());
+    expect(c.filter((x) => !x.startsWith('ok:'))).toEqual([]);
+    expect(c).toEqual(['ok:payment_info', 'ok:well_known']);
+    expect(dc(oa({ '/paid': { post: paidOp({ 'x-payment-info': { protocols: ['x402'], price: { mode: 'dynamic', currency: 'USD', min: '0.01', max: '1.00' } } }) } }), wk())).toEqual(['ok:payment_info', 'ok:well_known']);
+  });
+  it('missing documents are notes, not fixes', () => {
+    expect(dc({ status: 404, body: '' }, { status: 404, body: '' })).toEqual(['note:openapi_missing', 'note:well_known_missing', 'note:discovery_docs_missing']);
+    expect(dc(null, { status: 308, body: '', location: 'https://x.example/' })).toEqual(['note:openapi_unreadable', 'note:well_known_redirect', 'note:discovery_docs_missing']);
+  });
+  it('malformed documents are fixes', () => {
+    expect(dc({ status: 200, body: '<html>' }, wk())).toContain('fix:openapi_json');
+    expect(dc({ status: 200, body: JSON.stringify({ paths: {} }) }, wk())).toContain('fix:openapi_fields');
+    expect(dc(oa({ '/paid': { get: paidOp({ responses: { '200': {} } }) } }), wk())).toContain('fix:payment_info_no_402');
+    expect(dc(oa({ '/paid': { get: paidOp({ 'x-payment-info': { protocols: [], price: { mode: 'fixed', currency: 'USD', amount: '0.05' } } }) } }), wk())).toContain('fix:payment_info_protocols');
+    for (const price of [{ mode: 'fixed', currency: 'USD', amount: '$0.05' }, { mode: 'fixed', currency: 'USD', amount: '0' }, { mode: 'fixed', currency: 'EUR', amount: '1' }, { mode: 'dynamic', currency: 'USD', min: '2', max: '1' }, { mode: 'tiered', currency: 'USD' }])
+      expect(dc(oa({ '/paid': { get: paidOp({ 'x-payment-info': { protocols: ['x402'], price } }) } }), wk())).toContain('fix:payment_info_price');
+    expect(dc(oa(), wk({ version: 2, resources: [URL0] }))).toContain('fix:well_known_version');
+    expect(dc(oa(), wk({ version: 1, resources: [] }))).toContain('fix:well_known_resources');
+    expect(dc(oa(), wk({ version: 1, resources: ['/paid'] }))).toContain('fix:well_known_resource_url');
+    expect(dc(oa(), wk({ version: 1, resources: ['http://seller.example/paid'] }))).toContain('fix:well_known_resource_url');
+  });
+  it('notes a paid URL the documents do not list, and a price that looks like token units', () => {
+    const c = dc(oa({ '/other': { get: paidOp() }, '/paid': { get: { responses: {} } } }), wk({ version: 1, resources: ['https://seller.example/other'] }));
+    expect(c).toContain('note:openapi_url_not_listed');
+    expect(c).toContain('note:well_known_url_not_listed');
+    expect(dc(oa({ '/x': { get: { responses: {} } } }), wk())).toContain('note:openapi_no_payment_info');
+    expect(dc(oa({ '/paid': { get: paidOp({ 'x-payment-info': { protocols: ['x402'], price: { mode: 'fixed', currency: 'USD', amount: '50000' } } }) } }), wk())).toContain('note:payment_info_amount_units');
+  });
+  it('checkDiscoveryUrl sends two GETs to the same origin with no payment header; default check is unchanged', async () => {
+    const seen: { url: string; method?: string; headers?: unknown }[] = [];
+    const fake = (async (u: string, init: RequestInit) => {
+      seen.push({ url: u, method: init.method, headers: init.headers });
+      return u.endsWith('/openapi.json') ? new Response(oa().body, { status: 200 }) : new Response(wk().body, { status: 200 });
+    }) as unknown as typeof fetch;
+    const list = await checkDiscoveryUrl(URL0 + '?q=1', {}, fake);
+    expect(seen.map((x) => `${x.method} ${x.url}`)).toEqual(['GET https://seller.example/openapi.json', 'GET https://seller.example/.well-known/x402']);
+    expect(seen.every((x) => x.headers === undefined)).toBe(true);
+    expect(list.filter((x) => x.level !== 'ok')).toEqual([]);
+    const thrower = (async () => { throw new Error('down'); }) as unknown as typeof fetch;
+    expect((await checkDiscoveryUrl(URL0, {}, thrower)).map((x) => x.code)).toEqual(['openapi_unreadable', 'well_known_unreadable', 'discovery_docs_missing']);
+    expect((await checkDiscoveryUrl('http://seller.example/paid', {}, fake))[0].code).toBe('url_http');
+  });
+  it('--discovery is opt-in: arguments, help and the text report', () => {
+    expect(parseCheckArgs([URL0])).not.toHaveProperty('discovery');
+    expect(parseCheckArgs([URL0, '--discovery'])).toEqual({ url: URL0, method: 'GET', body: undefined, json: false, discovery: true });
+    expect(CHECK_HELP).toContain('--discovery');
+    const list = inspect402(answer(pr()), URL0);
+    expect(formatFindings(list, { method: 'GET', url: URL0 }).split('\n')[1]).not.toMatch(/^Also read/);
+    expect(formatFindings(list, { method: 'GET', url: URL0, discovery: true }).split('\n').slice(0, 2)).toEqual([`Checked GET ${URL0} without a payment header.`, 'Also read https://seller.example/openapi.json and /.well-known/x402 (GET, no payment header).']);
   });
 });
