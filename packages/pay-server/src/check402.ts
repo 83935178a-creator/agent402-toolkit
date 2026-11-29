@@ -204,7 +204,11 @@ function readDoc(a: DocAnswer | null, path: string, code: string, out: Finding[]
   if (a.status !== 200) { out.push(f('note', `${code}_missing`, `GET ${path} answered HTTP ${a.status}.`)); return null; }
   let j: unknown;
   try { j = JSON.parse(a.body); } catch { j = undefined; }
-  if (!isObj(j)) { out.push(f('fix', `${code}_json`, `GET ${path} answered 200 but the body is not a JSON object.`)); return null; }
+  if (!isObj(j)) {
+    // A 200 page that is not JSON is usually a catch-all (HTML) page: treat it as missing, not as a broken document
+    if (/^\s*</.test(a.body)) { out.push(f('note', `${code}_missing`, `GET ${path} answered 200 with a page that is not JSON (often a catch-all page).`)); return null; }
+    out.push(f('fix', `${code}_json`, `GET ${path} answered 200 but the body is not a JSON object.`)); return null;
+  }
   return j;
 }
 
@@ -233,12 +237,14 @@ function inspectOpenapi(doc: Record<string, unknown>, reqPath: string): Finding[
       paidPaths.add(path);
       const label = `${m.toUpperCase()} ${path}`;
       const pi = isObj(op['x-payment-info']) ? op['x-payment-info'] : {};
-      const protocols = Array.isArray(pi.protocols) ? pi.protocols.filter((x): x is string => typeof x === 'string' && x.length > 0) : [];
-      if (!protocols.length) out.push(f('fix', 'payment_info_protocols', `${label}: x-payment-info.protocols is missing or empty (for example ["x402"]).`));
+      // Seen in the field (2026-11-29 sweep): ["x402"] and [{"x402": {...}}, {"mpp": {...}}]; both name the protocols
+      const protocols = Array.isArray(pi.protocols) ? pi.protocols.flatMap((x): string[] => typeof x === 'string' && x.length > 0 ? [x] : isObj(x) && Object.keys(x).length === 1 ? Object.keys(x) : []) : [];
+      if (!protocols.length) out.push(f('fix', 'payment_info_protocols', `${label}: x-payment-info.protocols is missing or empty (for example ["x402"] or [{"x402": {}}]).`));
       else if (!protocols.includes('x402')) out.push(f('note', 'payment_info_not_x402', `${label}: x-payment-info.protocols does not list "x402".`));
       const price = isObj(pi.price) ? pi.price : null;
       const text = price ? priceText(price) : null;
-      if (!text) out.push(f('fix', 'payment_info_price', `${label}: x-payment-info.price must be {mode: "fixed", currency: "USD", amount: "0.05"} or {mode: "dynamic", currency: "USD", min: "0.01", max: "1.00"} (dollars as decimal strings).`));
+      if (price && price.mode === 'fixed' && price.currency === 'USD' && typeof price.amount === 'string' && DECIMAL.test(price.amount) && Number(price.amount) === 0) out.push(f('note', 'payment_info_price_zero', `${label}: x-payment-info price is 0 USD (a free or sign-in route); payment-only buyers will not call it as a paid route.`));
+      else if (!text) out.push(f('fix', 'payment_info_price', `${label}: x-payment-info.price must be {mode: "fixed", currency: "USD", amount: "0.05"} or {mode: "dynamic", currency: "USD", min: "0.01", max: "1.00"} (dollars as decimal strings).`));
       else if (price!.mode === 'fixed' && /^\d+$/.test(String(price!.amount)) && Number(price!.amount) >= 1000) out.push(f('note', 'payment_info_amount_units', `${label}: x-payment-info.price.amount is ${price!.amount} USD; this price is in dollars, not token units (the 402 amount is the one in token units).`));
       const responses = isObj(op.responses) ? op.responses : {};
       if (!('402' in responses)) out.push(f('fix', 'payment_info_no_402', `${label}: has x-payment-info but no "402" response in responses.`));
@@ -254,12 +260,16 @@ function inspectWellKnown(doc: Record<string, unknown>, req: URL): Finding[] {
   const out: Finding[] = [];
   if (doc.version !== 1) out.push(f('fix', 'well_known_version', `/.well-known/x402 version is ${JSON.stringify(doc.version ?? null)}; expected 1.`));
   const list = Array.isArray(doc.resources) ? doc.resources : null;
-  if (!list || !list.length || list.some((x) => typeof x !== 'string')) { out.push(f('fix', 'well_known_resources', '/.well-known/x402 resources must be a non-empty list of URLs.')); return out; }
+  if (!list || !list.length) { out.push(f('fix', 'well_known_resources', '/.well-known/x402 resources must be a non-empty list of URLs.')); return out; }
   let listed = false;
-  for (const r of list as string[]) {
+  for (const item of list as unknown[]) {
+    // The spec lists plain URL strings; objects with a url (seen in the field) are read but noted
+    const r = typeof item === 'string' ? item : isObj(item) && typeof item.url === 'string' ? item.url : null;
+    if (typeof item !== 'string') out.push(f('note', 'well_known_resource_object', '/.well-known/x402 lists a resource as an object; the x402scan spec lists plain URL strings.'));
+    if (r === null) continue;
     let u: URL | null = null;
-    try { u = new URL(r); } catch { /* relative */ }
-    if (!u) { out.push(f('fix', 'well_known_resource_url', `/.well-known/x402 resource "${r}" is not a full URL.`)); continue; }
+    try { u = new URL(r); } catch { /* relative or "METHOD /path" */ }
+    if (!u) { out.push(f('note', 'well_known_resource_relative', `/.well-known/x402 resource "${r.slice(0, 80)}" is not a full URL; the x402scan spec lists full https URLs.`)); continue; }
     if (u.protocol !== 'https:' && !isLocal(u.hostname)) out.push(f('fix', 'well_known_resource_url', `/.well-known/x402 resource ${r} is not https.`));
     if (u.hostname !== req.hostname) out.push(f('note', 'well_known_resource_host', `/.well-known/x402 resource ${r} is on another host.`));
     if (u.origin === req.origin && u.pathname === req.pathname) listed = true;
@@ -289,7 +299,7 @@ export async function checkDiscoveryUrl(url: string, o: { timeoutMs?: number } =
   const get = async (path: string): Promise<DocAnswer | null> => {
     try {
       const res = await fetchImpl(new URL(path, u.origin).toString(), { method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(o.timeoutMs ?? 15_000) });
-      return { status: res.status, body: (await res.text().catch(() => '')).slice(0, 200_000), location: res.headers.get('location') };
+      return { status: res.status, body: (await res.text().catch(() => '')).slice(0, 5_000_000), location: res.headers.get('location') };
     } catch { return null; }
   };
   const [openapi, wellKnown] = [await get('/openapi.json'), await get('/.well-known/x402')];

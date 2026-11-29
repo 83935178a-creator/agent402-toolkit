@@ -173,16 +173,28 @@ describe('check --discovery (queue 240): /openapi.json and /.well-known/x402 the
     expect(dc(null, { status: 308, body: '', location: 'https://x.example/' })).toEqual(['note:openapi_unreadable', 'note:well_known_redirect', 'note:discovery_docs_missing']);
   });
   it('malformed documents are fixes', () => {
-    expect(dc({ status: 200, body: '<html>' }, wk())).toContain('fix:openapi_json');
+    expect(dc({ status: 200, body: '{"openapi": ' }, wk())).toContain('fix:openapi_json');
+    expect(dc({ status: 200, body: '<!DOCTYPE html><html>' }, wk())).toContain('note:openapi_missing');
     expect(dc({ status: 200, body: JSON.stringify({ paths: {} }) }, wk())).toContain('fix:openapi_fields');
     expect(dc(oa({ '/paid': { get: paidOp({ responses: { '200': {} } }) } }), wk())).toContain('fix:payment_info_no_402');
     expect(dc(oa({ '/paid': { get: paidOp({ 'x-payment-info': { protocols: [], price: { mode: 'fixed', currency: 'USD', amount: '0.05' } } }) } }), wk())).toContain('fix:payment_info_protocols');
-    for (const price of [{ mode: 'fixed', currency: 'USD', amount: '$0.05' }, { mode: 'fixed', currency: 'USD', amount: '0' }, { mode: 'fixed', currency: 'EUR', amount: '1' }, { mode: 'dynamic', currency: 'USD', min: '2', max: '1' }, { mode: 'tiered', currency: 'USD' }])
+    for (const price of [{ mode: 'fixed', currency: 'USD', amount: '$0.05' }, { mode: 'fixed', currency: 'EUR', amount: '1' }, { mode: 'dynamic', currency: 'USD', min: '2', max: '1' }, { mode: 'tiered', currency: 'USD' }])
       expect(dc(oa({ '/paid': { get: paidOp({ 'x-payment-info': { protocols: ['x402'], price } }) } }), wk())).toContain('fix:payment_info_price');
     expect(dc(oa(), wk({ version: 2, resources: [URL0] }))).toContain('fix:well_known_version');
     expect(dc(oa(), wk({ version: 1, resources: [] }))).toContain('fix:well_known_resources');
-    expect(dc(oa(), wk({ version: 1, resources: ['/paid'] }))).toContain('fix:well_known_resource_url');
+    expect(dc(oa(), wk({ version: 1, resources: ['/paid'] }))).toContain('note:well_known_resource_relative');
+    expect(dc(oa(), wk({ version: 1, resources: ['GET /paid'] }))).not.toContain('fix:well_known_resources');
     expect(dc(oa(), wk({ version: 1, resources: ['http://seller.example/paid'] }))).toContain('fix:well_known_resource_url');
+  });
+  it('shapes seen in the field: protocol objects, a $0 sign-in route, resources as objects (2026-11-29 sweep)', () => {
+    const c = dc(oa({ '/paid': { get: paidOp({ 'x-payment-info': { protocols: [{ x402: {} }, { mpp: { method: 'tempo' } }], price: { mode: 'dynamic', currency: 'USD', min: '0.002', max: '0.004' } } }) } }), wk({ version: 1, resources: [{ url: URL0, summary: 'x' }] }));
+    expect(c.filter((x) => x.startsWith('fix:'))).toEqual([]);
+    expect(c).toContain('ok:payment_info');
+    expect(c).toContain('note:well_known_resource_object');
+    expect(c).not.toContain('note:well_known_url_not_listed');
+    const z = dc(oa({ '/paid': { get: paidOp({ 'x-payment-info': { protocols: ['x402'], price: { mode: 'fixed', currency: 'USD', amount: '0' } } }) } }), wk());
+    expect(z).toContain('note:payment_info_price_zero');
+    expect(z.filter((x) => x.startsWith('fix:'))).toEqual([]);
   });
   it('notes a paid URL the documents do not list, and a price that looks like token units', () => {
     const c = dc(oa({ '/other': { get: paidOp() }, '/paid': { get: { responses: {} } } }), wk({ version: 1, resources: ['https://seller.example/other'] }));
