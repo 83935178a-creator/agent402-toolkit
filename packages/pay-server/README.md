@@ -15,6 +15,7 @@ Not related to `agent402.tools`, `@agents402` or other similarly named sites, ac
 - If a settlement fails or its result is unknown, it checks the chain for the buyer's transaction before answering. It treats the payment as not taken only after the transaction can no longer land (about 150 s).
 - Keeps a ledger so a payment cannot be used twice.
 - Rechecks the settlement transaction on chain (amount received by your address).
+- Sends your handler's response only once the payment counts as settled (the facilitator reported success, or the chain shows the buyer's transaction). The response carries `X-Payment-Confirmation: confirmed` when your RPC shows the transaction, or `pending` when the facilitator reported success but your RPC has not shown it yet (the response is still sent, because the buyer may have paid). Otherwise the buyer gets a 402 or a 503 `settlement_pending`, not your handler's response, and the work your handler did is not paid for.
 - Uses the next facilitator in your list when one is unreachable or fails for reasons on its own side (for example its fee payer lacks SOL).
 
 ## What it does not do
