@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { describe, expect, it } from 'vitest';
 import { encodePaymentRequiredHeader } from '@x402/core/http';
-import { check402Url, CHECK_HELP, checkDiscoveryUrl, errorJson, findingsJson, formatFindings, inspect402, inspectDiscovery, parseCheckArgs, type Answer } from '@agent402-dev/pay-server/check402';
+import { check402Url, check402UrlWithPrices, CHECK_HELP, checkDiscoveryUrl, errorJson, findingsJson, formatFindings, inspect402, inspectDiscovery, paidUsdc402, parseCheckArgs, type Answer } from '@agent402-dev/pay-server/check402';
 
 const SOL = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp';
 const USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
@@ -224,5 +224,50 @@ describe('check --discovery (queue 240): /openapi.json and /.well-known/x402 the
     const list = inspect402(answer(pr()), URL0);
     expect(formatFindings(list, { method: 'GET', url: URL0 }).split('\n')[1]).not.toMatch(/^Also read/);
     expect(formatFindings(list, { method: 'GET', url: URL0, discovery: true }).split('\n').slice(0, 2)).toEqual([`Checked GET ${URL0} without a payment header.`, 'Also read https://seller.example/openapi.json and /.well-known/x402 (GET, no payment header).']);
+  });
+});
+
+describe('check --discovery compares the listed price with the 402 amount (queue 260)', () => {
+  const paidOp = (price: unknown) => ({ responses: { '402': { description: 'Payment required' } }, 'x-payment-info': { protocols: ['x402'], price } });
+  const oa = (price: unknown, method = 'get') => ({ status: 200, body: JSON.stringify({ openapi: '3.1.0', info: { title: 't', version: '1' }, paths: { '/paid': { [method]: paidOp(price) } } }) });
+  const wk = { status: 200, body: JSON.stringify({ version: 1, resources: [URL0] }) };
+  const run = (price: unknown, amounts: string[], method: 'GET' | 'POST' = 'GET', opMethod = 'get') =>
+    inspectDiscovery({ openapi: oa(price, opMethod) as never, wellKnown: wk as never }, URL0, { method, usdcAmounts: amounts }).map((x) => `${x.level}:${x.code}`);
+  const fixed = (amount: string) => ({ mode: 'fixed', currency: 'USD', amount });
+  it('reads the USDC amounts of a 402 (Solana and Base USDC only, not zero, not other assets)', () => {
+    expect(paidUsdc402(answer(pr({ accepts: [sol(), base({ amount: '3000' })] })))).toEqual(['2000', '3000']);
+    expect(paidUsdc402(answer(pr({ accepts: [sol({ asset: 'So11111111111111111111111111111111111111112' }), sol({ amount: '0' })] })))).toEqual([]);
+    expect(paidUsdc402(answer(null))).toEqual([]);
+    expect(paidUsdc402({ ...answer(pr()), status: 200 })).toEqual([]);
+  });
+  it('fixed price: match is ok, a different amount is a note (never a fix)', () => {
+    expect(run(fixed('0.002'), ['2000'])).toContain('ok:payment_info_price_match');
+    const c = run(fixed('0.05'), ['2000', '50000']);
+    expect(c).toContain('note:payment_info_price_mismatch');
+    expect(c.filter((x) => x.startsWith('fix:'))).toEqual([]);
+    expect(run(fixed('0.0020000'), ['2000'])).toContain('ok:payment_info_price_match');
+    expect(run(fixed('0.0020001'), ['2000'])).toContain('note:payment_info_price_mismatch');
+  });
+  it('dynamic price: inside min..max is ok, outside is a note', () => {
+    const dyn = { mode: 'dynamic', currency: 'USD', min: '0.001', max: '0.01' };
+    expect(run(dyn, ['1000'])).toContain('ok:payment_info_price_match');
+    expect(run(dyn, ['10000'])).toContain('ok:payment_info_price_match');
+    expect(run(dyn, ['20000'])).toContain('note:payment_info_price_mismatch');
+  });
+  it('says nothing when there is nothing to compare', () => {
+    const none = (c: string[]) => c.filter((x) => x.includes('price_match') || x.includes('price_mismatch'));
+    expect(none(run(fixed('0.05'), []))).toEqual([]);
+    expect(none(run(fixed('0.05'), ['2000'], 'POST'))).toEqual([]);
+    expect(none(run(fixed('$0.05'), ['2000']))).toEqual([]);
+    expect(none(inspectDiscovery({ openapi: oa(fixed('0.05')) as never, wellKnown: wk as never }, URL0).map((x) => x.code))).toEqual([]);
+  });
+  it('check402UrlWithPrices sends the same single request as check402Url and returns its findings', async () => {
+    let calls = 0;
+    const fake = (async () => { calls++; return new Response('{}', { status: 402, headers: { 'payment-required': encodePaymentRequiredHeader(pr() as never) } }); }) as unknown as typeof fetch;
+    const r = await check402UrlWithPrices(URL0, {}, fake);
+    expect(calls).toBe(1);
+    expect(r.usdcAmounts).toEqual(['2000']);
+    expect(r.findings).toEqual(await check402Url(URL0, {}, fake));
+    expect((await check402UrlWithPrices('http://seller.example/paid', {}, fake))).toEqual({ findings: [expect.objectContaining({ code: 'url_http' })], usdcAmounts: [] });
   });
 });

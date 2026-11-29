@@ -167,7 +167,8 @@ class Rng {
 }
 
 describe('random sequences hold the invariants', () => {
-  it('conservation, single settlement, liveness by settleBy', () => {
+  // CPU-bound (20,000 random deals): under the full parallel suite it can pass 5 s on a busy PC (11-30 01:0x, twice), so a longer limit
+  it('conservation, single settlement, liveness by settleBy', { timeout: 30_000 }, () => {
     const rng = new Rng(0x9e3779b97f4a7c15n);
     let settled = 0;
     for (let i = 0; i < 20_000; i++) {

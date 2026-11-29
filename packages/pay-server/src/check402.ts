@@ -139,13 +139,38 @@ export function inspect402(a: Answer, requestUrl: string): Finding[] {
   return out;
 }
 
+/** USDC amounts (smallest unit) of the well-formed USDC options in a 402 answer; [] when there are none. Pure (queue 260) */
+export function paidUsdc402(a: Answer): string[] {
+  if (a.status !== 402) return [];
+  const header = a.header('payment-required');
+  if (!header) return [];
+  let pr: Record<string, unknown>;
+  try { pr = decodePaymentRequiredHeader(header) as unknown as Record<string, unknown>; } catch { return []; }
+  const accepts = Array.isArray(pr.accepts) ? (pr.accepts as unknown[]).filter(isObj) : [];
+  const out: string[] = [];
+  for (const r of accepts) {
+    const network = typeof r.network === 'string' ? r.network : '';
+    const known = KNOWN_USDC[network];
+    const asset = typeof r.asset === 'string' ? r.asset : '';
+    if (!known || !(network.startsWith('eip155:') ? asset.toLowerCase() === known.usdc : asset === known.usdc)) continue;
+    if (typeof r.amount === 'string' && /^\d+$/.test(r.amount) && BigInt(r.amount) > 0n) out.push(r.amount);
+  }
+  return out;
+}
+
 export interface CheckOptions { method?: 'GET' | 'POST'; body?: string; timeoutMs?: number }
 
 /** One request to the URL (redirects not followed), then inspect402. Never sends a payment header */
 export async function check402Url(url: string, o: CheckOptions = {}, fetchImpl: typeof fetch = fetch): Promise<Finding[]> {
+  return (await check402UrlWithPrices(url, o, fetchImpl)).findings;
+}
+
+/** check402Url plus the USDC amounts the 402 asks for (used by --discovery to compare with the listed price). Same single request */
+export async function check402UrlWithPrices(url: string, o: CheckOptions = {}, fetchImpl: typeof fetch = fetch): Promise<{ findings: Finding[]; usdcAmounts: string[] }> {
+  const none = (x: Finding[]) => ({ findings: x, usdcAmounts: [] as string[] });
   let u: URL;
-  try { u = new URL(url); } catch { return [f('fix', 'url', 'Not a valid URL.')]; }
-  if (u.protocol !== 'https:' && !['127.0.0.1', 'localhost'].includes(u.hostname)) return [f('fix', 'url_http', 'Use the public https URL.')];
+  try { u = new URL(url); } catch { return none([f('fix', 'url', 'Not a valid URL.')]); }
+  if (u.protocol !== 'https:' && !['127.0.0.1', 'localhost'].includes(u.hostname)) return none([f('fix', 'url_http', 'Use the public https URL.')]);
   const method = o.method ?? 'GET';
   const res = await fetchImpl(url, {
     method,
@@ -154,12 +179,13 @@ export async function check402Url(url: string, o: CheckOptions = {}, fetchImpl: 
     body: method === 'POST' ? (o.body ?? '{}') : undefined,
     signal: AbortSignal.timeout(o.timeoutMs ?? 15_000),
   });
-  if ([301, 302, 303, 307, 308].includes(res.status)) return [f('fix', 'redirect', `Answered HTTP ${res.status} (redirect to ${res.headers.get('location') ?? '?'}). Buyers check the domain on each hop; list the final URL.`)];
+  if ([301, 302, 303, 307, 308].includes(res.status)) return none([f('fix', 'redirect', `Answered HTTP ${res.status} (redirect to ${res.headers.get('location') ?? '?'}). Buyers check the domain on each hop; list the final URL.`)]);
   const body = (await res.text().catch(() => '')).slice(0, 20_000);
-  const list = inspect402({ status: res.status, header: (n) => res.headers.get(n), body }, url);
+  const a: Answer = { status: res.status, header: (n) => res.headers.get(n), body };
+  const list = inspect402(a, url);
   // A zero price on a request with no input is often a price that depends on the input: say how to look again
   if (method === 'GET' && list.some((x) => x.code === 'amount_zero')) list.push(f('note', 'amount_zero_no_input', 'This request sent no input. If the price depends on the input, run the check again with --post \'<example input>\' (or query parameters) to see the price buyers will get.'));
-  return list;
+  return { findings: list, usdcAmounts: paidUsdc402(a) };
 }
 
 /** Text report: one line per finding, "fix" first */
@@ -279,12 +305,44 @@ function inspectWellKnown(doc: Record<string, unknown>, req: URL): Finding[] {
   return out;
 }
 
-/** Findings for the two discovery documents of the paid URL's origin. Pure */
-export function inspectDiscovery(d: DiscoveryAnswers, requestUrl: string): Finding[] {
+/** Dollars as a decimal string -> USDC smallest units (6 decimals); null if it has more than 6 decimals */
+function usdMicros(s: string): bigint | null {
+  const [w, fr = ''] = s.split('.');
+  if (fr.length > 6) return fr.slice(6).replace(/0+$/, '') ? null : BigInt(w! + fr.slice(0, 6));
+  return BigInt(w! + fr.padEnd(6, '0'));
+}
+
+/** What the 402 of the checked request asks for, to compare with the listed x-payment-info price (queue 260) */
+export interface PaidAnswer { method: 'GET' | 'POST'; usdcAmounts: string[] }
+
+// Buyer agents and catalogs budget from the listed price and then pay the 402 amount: say when the two disagree. Notes only
+function comparePrice(doc: Record<string, unknown>, reqPath: string, paid: PaidAnswer): Finding[] {
+  if (!paid.usdcAmounts.length) return [];
+  const ops = isObj(doc.paths) && isObj(doc.paths[reqPath]) ? doc.paths[reqPath] as Record<string, unknown> : null;
+  const op = ops && isObj(ops[paid.method.toLowerCase()]) ? ops[paid.method.toLowerCase()] as Record<string, unknown> : null;
+  const pi = op && isObj(op['x-payment-info']) ? op['x-payment-info'] : null;
+  const price = pi && isObj(pi.price) ? pi.price : null;
+  const text = price ? priceText(price) : null;
+  if (!price || !text) return [];
+  const label = `${paid.method} ${reqPath}`;
+  const asked = paid.usdcAmounts.map((x) => usdcText(x));
+  const bad = paid.usdcAmounts.filter((x) => {
+    const n = BigInt(x);
+    if (price.mode === 'fixed') return usdMicros(String(price.amount)) !== n;
+    const lo = usdMicros(String(price.min)), hi = usdMicros(String(price.max));
+    return lo === null || hi === null || n < lo || n > hi;
+  });
+  if (bad.length) return [f('note', 'payment_info_price_mismatch', `${label}: openapi.json lists ${text} but the 402 asks ${[...new Set(bad.map((x) => usdcText(x)))].join(', ')}. Buyers budget from the listed price and pay the 402 amount; make them agree.`)];
+  return [f('ok', 'payment_info_price_match', `${label}: the 402 amount (${[...new Set(asked)].join(', ')}) matches the listed ${text}.`)];
+}
+
+/** Findings for the two discovery documents of the paid URL's origin. Pure. With `paid`, also compares the listed price with the 402 amount */
+export function inspectDiscovery(d: DiscoveryAnswers, requestUrl: string, paid?: PaidAnswer): Finding[] {
   const req = new URL(requestUrl);
   const out: Finding[] = [];
   const oa = readDoc(d.openapi, '/openapi.json', 'openapi', out);
   if (oa) out.push(...inspectOpenapi(oa, req.pathname));
+  if (oa && paid) out.push(...comparePrice(oa, req.pathname, paid));
   const wk = readDoc(d.wellKnown, '/.well-known/x402', 'well_known', out);
   if (wk) out.push(...inspectWellKnown(wk, req));
   if (!oa && !wk) out.push(f('note', 'discovery_docs_missing', 'Neither /openapi.json nor /.well-known/x402 could be read. Discovery tools such as x402scan can still register this one URL from its 402 (with an input schema in extensions.bazaar).'));
@@ -292,7 +350,7 @@ export function inspectDiscovery(d: DiscoveryAnswers, requestUrl: string): Findi
 }
 
 /** GET /openapi.json and /.well-known/x402 on the paid URL's origin (redirects not followed, no payment header), then inspectDiscovery */
-export async function checkDiscoveryUrl(url: string, o: { timeoutMs?: number } = {}, fetchImpl: typeof fetch = fetch): Promise<Finding[]> {
+export async function checkDiscoveryUrl(url: string, o: { timeoutMs?: number; paid?: PaidAnswer } = {}, fetchImpl: typeof fetch = fetch): Promise<Finding[]> {
   let u: URL;
   try { u = new URL(url); } catch { return [f('fix', 'url', 'Not a valid URL.')]; }
   if (u.protocol !== 'https:' && !isLocal(u.hostname)) return [f('fix', 'url_http', 'Use the public https URL.')];
@@ -303,7 +361,7 @@ export async function checkDiscoveryUrl(url: string, o: { timeoutMs?: number } =
     } catch { return null; }
   };
   const [openapi, wellKnown] = [await get('/openapi.json'), await get('/.well-known/x402')];
-  return inspectDiscovery({ openapi, wellKnown }, url);
+  return inspectDiscovery({ openapi, wellKnown }, url, o.paid);
 }
 
 export interface CheckArgs { url: string; method: 'GET' | 'POST'; body?: string; json: boolean; discovery?: true }
@@ -333,6 +391,7 @@ export const CHECK_HELP = `agent402-pay-server check <url> [--post '<json body>'
   --json prints the findings as JSON (for scripts and CI) instead of text.
   --post takes a JSON object or array (the input buyers will send); anything else is a usage error and nothing is sent.
   --discovery also reads /openapi.json and /.well-known/x402 on the same origin (GET, no payment header)
-    the way discovery tools such as x402scan do: x-payment-info on paid operations, a 402 response, version 1 and full resource URLs.
+    the way discovery tools such as x402scan do: x-payment-info on paid operations, a 402 response, version 1 and full resource URLs,
+    and whether the listed price matches the USDC amount the 402 asks for (a note when they differ).
   If the request itself fails, --json prints {"error": ..., "fixes": null}.
   Exit code 0 = nothing to fix, 1 = something to fix or the request failed, 2 = usage error.`;

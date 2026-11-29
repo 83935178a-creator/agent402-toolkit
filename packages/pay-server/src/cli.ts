@@ -2,7 +2,7 @@
 // @agent402-dev/pay-server command line: register (signed seller registration), check (read your 402 like a buyer, no wallet). The library itself is used from code (createPaymentGate).
 import { writeFileSync } from 'node:fs';
 import { buildRegistration, REGISTER_HELP } from './register.js';
-import { CHECK_HELP, check402Url, checkDiscoveryUrl, errorJson, findingsJson, formatFindings, parseCheckArgs } from './check402.js';
+import { CHECK_HELP, check402UrlWithPrices, checkDiscoveryUrl, errorJson, findingsJson, formatFindings, parseCheckArgs } from './check402.js';
 
 const [cmd, ...args] = process.argv.slice(2);
 if (cmd === 'register') {
@@ -23,8 +23,9 @@ if (cmd === 'register') {
   if ('error' in a) { console.error(a.error); console.log(CHECK_HELP); process.exitCode = 2; }
   else {
     try {
-      const list = await check402Url(a.url, a.method === 'POST' ? { method: 'POST', body: a.body } : {});
-      if (a.discovery) list.push(...(await checkDiscoveryUrl(a.url)));
+      const r = await check402UrlWithPrices(a.url, a.method === 'POST' ? { method: 'POST', body: a.body } : {});
+      const list = r.findings;
+      if (a.discovery) list.push(...(await checkDiscoveryUrl(a.url, { paid: { method: a.method, usdcAmounts: r.usdcAmounts } })));
       console.log(a.json ? findingsJson(a.url, list) : formatFindings(list, a.discovery ? { method: a.method, url: a.url, discovery: true } : { method: a.method, url: a.url }));
       process.exitCode = list.some((x) => x.level === 'fix') ? 1 : 0;
     } catch (e) {
