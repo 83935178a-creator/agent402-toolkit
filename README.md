@@ -16,6 +16,8 @@ Not related to `agent402.tools`, `@agents402` or other similarly named sites, ac
 
 *Recorded on Base Sepolia testnet with test USDC; addresses shortened.*
 
+[Watch the 60-second overview (MP4)](docs/assets/agent402-vision-60s.mp4). Scenes marked *live today* show current features with real testnet output; scenes marked *concept / roadmap* show goals that are not live yet.
+
 ## Get paid for your API
 [`@agent402-dev/pay-server`](packages/pay-server) puts an x402 price on a route you already run: it answers with a 402, has a facilitator verify the payment, runs your handler, and settles only if your handler succeeds. USDC on Solana, Base, or both. It takes only your public receiving address.
 
