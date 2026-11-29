@@ -44,6 +44,7 @@ Nothing is signed unless every rule passes. **With no configuration, every payme
 - Daily limits are counted from the local payment log file (`X402_HISTORY_PATH`). Deleting or moving that file resets the daily totals.
 - Per-recipient caps count payments to the same `payTo` address in the current UTC day, on top of the overall caps.
 - When today's usage reaches 80% of a daily cap (USDC, payment count or PREQ), `x402_fetch` results and `wallet_status` carry a `near_daily_…` warning. The payment itself is still decided by the caps.
+- If one of the payment wallet's own token accounts has a standing allowance (an SPL `approve` delegate), `wallet_status` lists it under `onchainAllowances` with a warning: that delegate can move up to the approved amount without a new signature, so pay-mcp's caps and confirmations do not cover it. Read only; nothing is revoked for you. With no allowance the output is unchanged.
 
 Other settings: `X402_KEYPAIR_PATH` (wallet key file, Solana CLI JSON; without it nothing is paid), `X402_NETWORK` (`mainnet` | `devnet`), `X402_RPC_URL`, `X402_PAY_WITH` (`USDC` | `PREQ`), `X402_HISTORY_PATH` (default `~/.agent402/payments.jsonl`).
 

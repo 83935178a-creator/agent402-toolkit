@@ -1,4 +1,5 @@
 // @agent402-dev/pay-mcp's tools: x402_fetch, x402_quote, wallet_status, payment_history, spending_report, verify_receipt, and Agent402 Bond: bond_deal_status (read-only), bond_open, bond_confirm_and_pay, bond_settle, bond_find_sellers (read-only), the Bond Job Protocol: bond_job_quote (read-only), bond_job_start, bond_job_result, and Bond v2 (when a v2 program is configured): bond_v2_quote (read-only), bond_v2_start, bond_v2_result, bond_v2_accept, bond_v2_job_status (read-only), bond_v2_reject (no signing), bond_v2_settle
+import { allowanceWarning, type TokenAllowance } from './delegation.js';
 import { z } from 'zod';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { createAgent, type ConfirmAnswer } from './agent.js';
@@ -54,6 +55,8 @@ export interface PayServerDeps {
   taskWait?: Pick<WaitToolDeps, 'sleep' | 'now' | 'pollIntervalMs' | 'defaultIntervalMs'>;
   /** Opt-in bond preference for 402 extensions.bond (X402_BOND_PREFER) */
   bond402?: import('./agent.js').AgentDeps['bond402'];
+  /** Read-only reader of standing SPL allowances (delegates) on the wallet's token accounts (rpcAllowances). Missing = not shown */
+  allowances?: (owner: string, mints: Record<string, string | undefined>) => Promise<TokenAllowance[] | null>;
 }
 
 type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean };
@@ -150,13 +153,17 @@ export function createPayServer(d: PayServerDeps): McpServer {
   );
   server.tool(
     'wallet_status',
-    'Read only. Payment wallet address, network, allowed networks (networks: Solana, and Base only if enabled), USDC and PREQ balances, payments signed today, and the configured limits and allowlists (including Agent402 Bond rules), with warnings when a limit is near. Takes no input; never signs or pays. Call it first to see whether payments are configured and why a payment might be refused. For past payments use payment_history; for totals over a date range use spending_report.',
+    'Read only. Payment wallet address, network, allowed networks (networks: Solana, and Base only if enabled), USDC and PREQ balances, payments signed today, and the configured limits and allowlists (including Agent402 Bond rules), with warnings when a limit is near, and any standing token allowance (an SPL delegate) on the token accounts of this wallet, which can move tokens outside these limits. Takes no input; never signs or pays. Call it first to see whether payments are configured and why a payment might be refused. For past payments use payment_history; for totals over a date range use spending_report.',
     {},
     async () => {
       const usage = d.history.today(d.now?.());
       const { preq, a402, ...today } = usage;
       const near = nearLimits(d.policy, usage);
       const balances = d.wallet ? await d.wallet.balances() : null;
+      // Standing allowances on our own token accounts: listed only when one exists (output unchanged otherwise)
+      const allowanceMints = Object.fromEntries(Object.entries(d.policy.mints).filter(([sym]) => sym !== 'A402' || d.policy.allowedAssets.includes('A402')));
+      const allowances = d.wallet && d.allowances ? await d.allowances(d.wallet.address, allowanceMints).catch(() => null) : null;
+      const allowanceList = allowances && allowances.length ? allowances : null;
       // A402 (v1) is deprecated: shown only if allowed explicitly or if spent today
       const showA402 = d.policy.allowedAssets.includes('A402') || a402 > 0n;
       return out(bigintSafe({
@@ -190,7 +197,8 @@ export function createPayServer(d: PayServerDeps): McpServer {
         note: 'Bond deposits and balances count toward the daily USDC cap and payment count.',
       } : 'off',
       mcpTasks: d.mcpTasks && d.bondV2Program ? 'on (bond_v2_wait_result, read-only)' : 'off (X402_MCP_TASKS)',
-      ...(d.policy.warnings.length || near.length ? { warnings: [...d.policy.warnings, ...near] } : {}),
+      ...(allowanceList ? { onchainAllowances: allowanceList } : {}),
+      ...(d.policy.warnings.length || near.length || allowanceList ? { warnings: [...d.policy.warnings, ...near, ...(allowanceList ?? []).map(allowanceWarning)] } : {}),
       ...(d.wallet ? {} : { note: 'No wallet configured (X402_KEYPAIR_PATH): x402_fetch will not pay.' }),
       }));
     },
