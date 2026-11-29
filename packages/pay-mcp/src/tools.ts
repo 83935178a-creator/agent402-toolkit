@@ -55,6 +55,7 @@ export interface PayServerDeps {
   taskWait?: Pick<WaitToolDeps, 'sleep' | 'now' | 'pollIntervalMs' | 'defaultIntervalMs'>;
   /** Opt-in bond preference for 402 extensions.bond (X402_BOND_PREFER) */
   bond402?: import('./agent.js').AgentDeps['bond402'];
+  attestation?: import('./attestation.js').AttestationPolicy;
   /** Read-only reader of standing SPL allowances (delegates) on the wallet's token accounts (rpcAllowances). Missing = not shown */
   allowances?: (owner: string, mints: Record<string, string | undefined>) => Promise<TokenAllowance[] | null>;
 }
@@ -137,6 +138,8 @@ export function createPayServer(d: PayServerDeps): McpServer {
     method: z.enum(['GET', 'POST']).optional().describe('HTTP method (default GET).'),
     headers: z.record(z.string(), z.string()).optional().describe('Extra request headers, for example content-type. Payment headers are added by the tool.'),
     body: z.string().max(100_000).optional().describe('Request body for POST, as text (at most 100,000 characters).'),
+    // Only listed when the user set X402_ATTESTATION_SIGNERS, so the tool schema is unchanged by default
+    ...(d.attestation?.signers.length ? { attestation: z.string().max(4096).optional().describe('Optional signed attestation about the payment receiver (JSON or base64url JSON, v1). Checked offline against X402_ATTESTATION_SIGNERS: BLOCK, invalid, expired or untrusted refuses; WARN asks for confirmation; it never raises a limit.') } : {}),
   };
 
   server.tool(

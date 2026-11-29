@@ -296,6 +296,20 @@
           "isRequired": false,
           "format": "string",
           "isSecret": false
+        },
+        {
+          "name": "X402_ATTESTATION_SIGNERS",
+          "description": "Comma-separated base58 Ed25519 keys you trust to sign attestations about a payment receiver. When set, x402_fetch and x402_quote accept an attestation input, checked offline. Off by default.",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false
+        },
+        {
+          "name": "X402_ATTESTATION_REQUIRED",
+          "description": "With X402_ATTESTATION_SIGNERS set: on refuses a payment that has no valid attestation. Default off.",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false
         }
       ]
     }
