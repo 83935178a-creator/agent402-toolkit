@@ -115,6 +115,16 @@ describe('check402Url (local seller)', () => {
     expect(g).not.toContain('note:amount_zero_no_input');
     expect(g.filter((x) => x.startsWith('fix:'))).toEqual([]);
   });
+  it('reads the x402 payment-identifier extension as ok or a note, never a fix (queue 266)', () => {
+    const withPid = (v: unknown) => codes(answer(pr({ extensions: { 'payment-identifier': v } })));
+    expect(withPid({ info: { required: false }, schema: {} })).toContain('ok:payment_identifier');
+    expect(withPid({ info: { required: true } })).toContain('note:payment_identifier_required');
+    expect(withPid({ info: {} })).toContain('note:payment_identifier_shape');
+    expect(withPid('x')).toContain('note:payment_identifier_shape');
+    for (const v of [{ info: { required: true } }, { info: {} }]) expect(withPid(v).filter((x) => x.startsWith('fix:'))).toEqual([]);
+    // absent: nothing about it, output as before
+    expect(codes(answer(pr())).some((x) => x.includes('payment_identifier'))).toBe(false);
+  });
   it('refuses plain http outside localhost and reports redirects', async () => {
     expect((await check402Url('http://seller.example/paid'))[0].code).toBe('url_http');
     const fake = (async () => new Response(null, { status: 308, headers: { location: 'https://other.example/' } })) as unknown as typeof fetch;

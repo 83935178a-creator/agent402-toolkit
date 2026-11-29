@@ -38,7 +38,7 @@ describe('x402_quote discovery summary', () => {
     const q = await t.agent.quote({ url: `https://${HOST}/paid` });
     expect(q.quoteId).toBeTruthy();
     expect(q.payment).toMatchObject({ amount: '20000', payTo: TRUSTED });
-    expect(q.discovery).toEqual({ bazaar: false, descriptionLength: 12, descriptionWithinLimit: true, inputExample: false, inputMethod: null, outputExample: false, schema: false, iconFormat: null, iconHttps: null, signInWithX: false, notes: [] });
+    expect(q.discovery).toEqual({ bazaar: false, descriptionLength: 12, descriptionWithinLimit: true, inputExample: false, inputMethod: null, outputExample: false, schema: false, iconFormat: null, iconHttps: null, signInWithX: false, paymentIdentifier: null, notes: [] });
     expect(t.signed()).toBe(0);
   });
 
@@ -78,6 +78,15 @@ describe('x402_quote discovery summary', () => {
     expect(s.signInWithX).toBe(true);
     expect(s.notes).toEqual([]);
     expect(discoverySummary({ resource: { description: 'd' }, extensions: { 'sign-in-with-x': 'x' } }).signInWithX).toBe(false);
+  });
+  it('shows the payment-identifier extension as optional or required, without changing notes (queue 266)', () => {
+    const at = (ext: unknown) => discoverySummary({ resource: { description: 'd' }, extensions: ext });
+    expect(at({ 'payment-identifier': { info: { required: false }, schema: {} } }).paymentIdentifier).toBe('optional');
+    expect(at({ 'payment-identifier': { info: { required: true } } }).paymentIdentifier).toBe('required');
+    expect(at({ 'payment-identifier': { info: { required: 'yes' } } }).paymentIdentifier).toBeNull();
+    expect(at({ 'payment-identifier': 'x' }).paymentIdentifier).toBeNull();
+    expect(at({}).paymentIdentifier).toBeNull();
+    expect(at({ 'payment-identifier': { info: { required: true } } }).notes).toEqual([]);
   });
   it('notes what catalogs reject: long or missing description, SVG or http icon, bazaar without input or schema', () => {
     expect(DISCOVERY_DESCRIPTION_MAX).toBe(500);

@@ -99,6 +99,14 @@ export function inspect402(a: Answer, requestUrl: string): Finding[] {
       out[k] = f('note', 'amount_zero_siwx', `${p}: amount is 0 with a sign-in-with-x challenge: a wallet sign-in gate, not a price. Buyers that only pay (no SIWX sign-in) stop here; list a paid route if you want them to reach it.`);
     }
   }
+  // x402 payment-identifier extension (idempotency, x402-foundation docs/extensions/payment-identifier): read only, never a fix
+  if (isObj(pr.extensions) && pr.extensions['payment-identifier'] !== undefined) {
+    const pid = pr.extensions['payment-identifier'];
+    const info = isObj(pid) && isObj(pid.info) ? pid.info : null;
+    if (!info || typeof info.required !== 'boolean') out.push(f('note', 'payment_identifier_shape', 'extensions["payment-identifier"] has no boolean info.required; buyers that follow the x402 payment-identifier extension may ignore it.'));
+    else if (info.required) out.push(f('note', 'payment_identifier_required', 'Requires a payment id (extensions["payment-identifier"] info.required is true): buyers that do not send one get an error instead of a paid response.'));
+    else out.push(f('ok', 'payment_identifier', 'Declares the optional payment-identifier extension: a buyer can send a payment id so a retry is not processed twice (when your server caches by id).'));
+  }
   // resource
   const res = isObj(pr.resource) ? pr.resource : null;
   const url = res && typeof res.url === 'string' ? res.url : '';

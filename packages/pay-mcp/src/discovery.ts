@@ -23,11 +23,20 @@ export interface DiscoverySummary {
   iconHttps: boolean | null;
   /** The 402 also carries a sign-in-with-x (SIWX) challenge: the route asks for a wallet sign-in. pay-mcp never signs in; a $0 option here is a sign-in gate and stays refused */
   signInWithX: boolean;
+  /** The 402 declares the x402 payment-identifier (idempotency) extension: 'optional' or 'required' from info.required; null when absent or malformed. Shown only: pay-mcp does not send a payment id */
+  paymentIdentifier: 'optional' | 'required' | null;
   /** Things discovery catalogs are known to reject (short codes) */
   notes: string[];
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+function paymentIdentifierOf(ext: unknown): 'optional' | 'required' | null {
+  const pid = isObj(ext) ? ext['payment-identifier'] : undefined;
+  const info = isObj(pid) && isObj(pid.info) ? pid.info : null;
+  if (!info || typeof info.required !== 'boolean') return null;
+  return info.required ? 'required' : 'optional';
+}
 
 export function discoverySummary(pr: { resource?: unknown; extensions?: unknown }): DiscoverySummary {
   const resource = isObj(pr.resource) ? pr.resource : {};
@@ -56,6 +65,7 @@ export function discoverySummary(pr: { resource?: unknown; extensions?: unknown 
     iconFormat,
     iconHttps,
     signInWithX: isObj(pr.extensions) && isObj(pr.extensions['sign-in-with-x']),
+    paymentIdentifier: paymentIdentifierOf(pr.extensions),
     notes: [],
   };
   if (desc.length === 0) s.notes.push('no_description');
