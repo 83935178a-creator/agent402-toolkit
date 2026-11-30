@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { describe, expect, it } from 'vitest';
 import { encodePaymentRequiredHeader } from '@x402/core/http';
-import { check402Url, check402UrlWithPrices, CHECK_HELP, checkDiscoveryUrl, errorJson, findingsJson, formatFindings, inspect402, inspectDiscovery, openapiMatchPath, paidUsdc402, parseCheckArgs, type Answer } from '@agent402-dev/pay-server/check402';
+import { check402Url, check402UrlWithPrices, CHECK_HELP, checkDiscoveryUrl, errorJson, findingsJson, formatFindings, inspect402, inspectDiscovery, openapiMatchPath, paidUsdc402, parseCheckArgs, wantsCheckHelp, type Answer } from '@agent402-dev/pay-server/check402';
 
 const SOL = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp';
 const USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
@@ -151,6 +151,13 @@ describe('check arguments and output (queue 186, 187, 188)', () => {
     expect(parseCheckArgs([])).toHaveProperty('error');
     expect(parseCheckArgs([URL0, URL0])).toHaveProperty('error');
     expect(CHECK_HELP).toContain('2 = usage error');
+  });
+  it('check --help / -h prints the help (exit 0, nothing sent); a --post body of "--help" is not a help request (queue 279)', () => {
+    expect(wantsCheckHelp(['--help'])).toBe(true);
+    expect(wantsCheckHelp([URL0, '-h'])).toBe(true);
+    expect(wantsCheckHelp([URL0, '--discovery'])).toBe(false);
+    expect(wantsCheckHelp([URL0, '--post', '--help'])).toBe(false);
+    expect(wantsCheckHelp([])).toBe(false);
   });
   it('a failed request with --json still prints JSON: error, fixes null, nothing signed or paid', () => {
     const j = JSON.parse(errorJson(URL0, 'Request failed: timeout'));

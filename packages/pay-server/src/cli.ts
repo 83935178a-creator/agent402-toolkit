@@ -2,7 +2,7 @@
 // @agent402-dev/pay-server command line: register (signed seller registration), check (read your 402 like a buyer, no wallet). The library itself is used from code (createPaymentGate).
 import { writeFileSync } from 'node:fs';
 import { buildRegistration, REGISTER_HELP } from './register.js';
-import { CHECK_HELP, check402UrlWithPrices, checkDiscoveryUrl, errorJson, findingsJson, formatFindings, parseCheckArgs } from './check402.js';
+import { CHECK_HELP, check402UrlWithPrices, checkDiscoveryUrl, errorJson, findingsJson, formatFindings, parseCheckArgs, wantsCheckHelp } from './check402.js';
 
 const [cmd, ...args] = process.argv.slice(2);
 if (cmd === 'register') {
@@ -18,6 +18,8 @@ if (cmd === 'register') {
     console.error((e as NodeJS.ErrnoException).code === 'EEXIST' ? 'The --out file already exists. It was not changed.' : (e as Error).message);
     process.exitCode = 1;
   }
+} else if (cmd === 'check' && wantsCheckHelp(args)) {
+  console.log(CHECK_HELP);
 } else if (cmd === 'check') {
   const a = parseCheckArgs(args);
   if ('error' in a) { console.error(a.error); console.log(CHECK_HELP); process.exitCode = 2; }
@@ -38,5 +40,5 @@ if (cmd === 'register') {
   console.log(REGISTER_HELP);
   console.log('');
   console.log(CHECK_HELP);
-  if (cmd && cmd !== 'help' && cmd !== '--help') process.exitCode = 2;
+  if (cmd && cmd !== 'help' && cmd !== '--help' && cmd !== '-h') process.exitCode = 2;
 }

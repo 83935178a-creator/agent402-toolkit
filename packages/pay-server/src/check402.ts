@@ -408,6 +408,11 @@ export async function checkDiscoveryUrl(url: string, o: { timeoutMs?: number; pa
 
 export interface CheckArgs { url: string; method: 'GET' | 'POST'; body?: string; json: boolean; discovery?: true }
 
+/** `check --help` / `check -h` (not when it is the --post body): print the help and exit 0, nothing is sent. Pure (tested) */
+export function wantsCheckHelp(args: string[]): boolean {
+  return args.some((a, k) => (a === '--help' || a === '-h') && args[k - 1] !== '--post');
+}
+
 /** Parse the `check` arguments. A usage error comes back as { error } and no request is sent (exit 2) */
 export function parseCheckArgs(args: string[]): CheckArgs | { error: string } {
   const i = args.indexOf('--post');
