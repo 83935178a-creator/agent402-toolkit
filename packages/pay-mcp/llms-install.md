@@ -22,6 +22,8 @@ Add this to the MCP settings (for Cline: `cline_mcp_settings.json`):
 }
 ```
 
+The first start downloads about 180 MB of dependencies and can take a minute or more. If the client reports a timeout, run `npx -y @agent402-dev/pay-mcp help` once in a terminal (it only downloads the package and prints help), then restart the server.
+
 Check it works: call `wallet_status`. It shows the limits and allowlists, and no wallet until one is configured. `x402_quote` already works (it never pays).
 
 ## 2. Create a payment wallet (only if the user wants to pay)
