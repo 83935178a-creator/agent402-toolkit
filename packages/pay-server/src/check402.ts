@@ -256,6 +256,27 @@ function priceText(p: Record<string, unknown>): string | null {
   return null;
 }
 
+/** OpenAPI paths are relative to a server URL (servers[].url may carry a base path such as /api/v1) and may hold
+ *  templates such as /v1/vwap/{pair}, which match one path segment each. Reads the paid paths that way and returns the matching paths key (exact matches first) or null. Exported for tests */
+export function openapiMatchPath(doc: Record<string, unknown>, paid: string[], reqPath: string): string | null {
+  const bases = new Set<string>(['']);
+  if (Array.isArray(doc.servers)) for (const sv of doc.servers) {
+    if (!isObj(sv) || typeof sv.url !== 'string' || sv.url.includes('{')) continue;
+    let path: string;
+    try { path = new URL(sv.url, 'https://base.invalid').pathname; } catch { continue; }
+    bases.add(path.replace(/\/+$/, ''));
+  }
+  const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const full = (base: string, p: string) => base + (p.startsWith('/') ? p : '/' + p);
+  for (const base of bases) for (const p of paid) if (full(base, p) === reqPath) return p;
+  for (const base of bases) for (const p of paid) {
+    if (!p.includes('{')) continue;
+    const re = new RegExp('^' + full(base, p).split(/(\{[^/{}]+\})/).map((part) => /^\{[^/{}]+\}$/.test(part) ? '[^/]+' : esc(part)).join('') + '$');
+    if (re.test(reqPath)) return p;
+  }
+  return null;
+}
+
 function inspectOpenapi(doc: Record<string, unknown>, reqPath: string): Finding[] {
   const out: Finding[] = [];
   const info = isObj(doc.info) ? doc.info : {};
@@ -286,7 +307,7 @@ function inspectOpenapi(doc: Record<string, unknown>, reqPath: string): Finding[
     }
   }
   if (!paidPaths.size) out.push(f('note', 'openapi_no_payment_info', 'openapi.json has no operation with x-payment-info; discovery tools that read OpenAPI first will not see a paid route.'));
-  else if (!paidPaths.has(reqPath)) out.push(f('note', 'openapi_url_not_listed', `openapi.json does not mark ${reqPath} as paid (paid: ${[...paidPaths].join(', ')}).`));
+  else if (openapiMatchPath(doc, [...paidPaths], reqPath) === null) out.push(f('note', 'openapi_url_not_listed', `openapi.json does not mark ${reqPath} as paid (paid: ${[...paidPaths].join(', ')}).`));
   return out;
 }
 
@@ -326,7 +347,10 @@ export interface PaidAnswer { method: 'GET' | 'POST'; usdcAmounts: string[] }
 // Buyer agents and catalogs budget from the listed price and then pay the 402 amount: say when the two disagree. Notes only
 function comparePrice(doc: Record<string, unknown>, reqPath: string, paid: PaidAnswer): Finding[] {
   if (!paid.usdcAmounts.length) return [];
-  const ops = isObj(doc.paths) && isObj(doc.paths[reqPath]) ? doc.paths[reqPath] as Record<string, unknown> : null;
+  const m = paid.method.toLowerCase();
+  const keys = isObj(doc.paths) ? Object.entries(doc.paths).filter(([, v]) => isObj(v) && isObj(v[m]) && 'x-payment-info' in (v[m] as Record<string, unknown>)).map(([k]) => k) : [];
+  const key = openapiMatchPath(doc, keys, reqPath);
+  const ops = key !== null && isObj(doc.paths) && isObj(doc.paths[key]) ? doc.paths[key] as Record<string, unknown> : null;
   const op = ops && isObj(ops[paid.method.toLowerCase()]) ? ops[paid.method.toLowerCase()] as Record<string, unknown> : null;
   const pi = op && isObj(op['x-payment-info']) ? op['x-payment-info'] : null;
   const price = pi && isObj(pi.price) ? pi.price : null;

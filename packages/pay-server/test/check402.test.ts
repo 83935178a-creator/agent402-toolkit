@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { describe, expect, it } from 'vitest';
 import { encodePaymentRequiredHeader } from '@x402/core/http';
-import { check402Url, check402UrlWithPrices, CHECK_HELP, checkDiscoveryUrl, errorJson, findingsJson, formatFindings, inspect402, inspectDiscovery, paidUsdc402, parseCheckArgs, type Answer } from '@agent402-dev/pay-server/check402';
+import { check402Url, check402UrlWithPrices, CHECK_HELP, checkDiscoveryUrl, errorJson, findingsJson, formatFindings, inspect402, inspectDiscovery, openapiMatchPath, paidUsdc402, parseCheckArgs, type Answer } from '@agent402-dev/pay-server/check402';
 
 const SOL = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp';
 const USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
@@ -212,6 +212,21 @@ describe('check --discovery (queue 240): /openapi.json and /.well-known/x402 the
     expect(c).toContain('note:well_known_url_not_listed');
     expect(dc(oa({ '/x': { get: { responses: {} } } }), wk())).toContain('note:openapi_no_payment_info');
     expect(dc(oa({ '/paid': { get: paidOp({ 'x-payment-info': { protocols: ['x402'], price: { mode: 'fixed', currency: 'USD', amount: '50000' } } }) } }), wk())).toContain('note:payment_info_amount_units');
+  });
+  it('reads OpenAPI path templates and a servers base path (2026-11-30 sweep: Blocksize /v1/vwap/{pair}, EarnFi servers /api/ai-agent/v1)', () => {
+    const tpl = inspectDiscovery({ openapi: oa({ '/v1/vwap/{pair}': { get: paidOp() } }) as never, wellKnown: wk() as never }, 'https://seller.example/v1/vwap/BTC-USD').map((x) => `${x.level}:${x.code}`);
+    expect(tpl).not.toContain('note:openapi_url_not_listed');
+    const two = inspectDiscovery({ openapi: oa({ '/v1/vwap/{pair}': { get: paidOp() } }) as never, wellKnown: wk() as never }, 'https://seller.example/v1/vwap/BTC/USD').map((x) => `${x.level}:${x.code}`);
+    expect(two).toContain('note:openapi_url_not_listed');
+    const srv = inspectDiscovery({ openapi: oa({ '/x402': { get: paidOp() } }, { servers: [{ url: 'https://seller.example/api/ai-agent/v1' }] }) as never, wellKnown: wk() as never }, 'https://seller.example/api/ai-agent/v1/x402').map((x) => `${x.level}:${x.code}`);
+    expect(srv).not.toContain('note:openapi_url_not_listed');
+    expect(dc(oa({ '/other': { get: paidOp() } }, { servers: [{ url: '/api' }] }), wk())).toContain('note:openapi_url_not_listed');
+    expect(openapiMatchPath({}, ['/a/{id}', '/a/b'], '/a/b')).toBe('/a/b');
+    expect(openapiMatchPath({ servers: [{ url: 'https://{host}/v1' }] }, ['/x'], '/v1/x')).toBeNull();
+    expect(openapiMatchPath({}, ['/a.b/{id}'], '/aXb/1')).toBeNull();
+    // the listed price is compared through the template too
+    const pm = inspectDiscovery({ openapi: oa({ '/v1/vwap/{pair}': { get: paidOp() } }) as never, wellKnown: wk() as never }, 'https://seller.example/v1/vwap/BTC-USD', { method: 'GET', usdcAmounts: ['50000'] }).map((x) => `${x.level}:${x.code}`);
+    expect(pm).toContain('ok:payment_info_price_match');
   });
   it('checkDiscoveryUrl sends two GETs to the same origin with no payment header; default check is unchanged', async () => {
     const seen: { url: string; method?: string; headers?: unknown }[] = [];
