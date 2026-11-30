@@ -317,6 +317,13 @@
           "isRequired": false,
           "format": "string",
           "isSecret": false
+        },
+        {
+          "name": "X402_PAYMENT_ID",
+          "description": "Set to on to send an x402 payment-identifier with a Solana payment when the seller's 402 declares that extension. Default off.",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false
         }
       ]
     }

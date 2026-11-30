@@ -13,7 +13,7 @@ export interface Wallet {
   address: string;
   network: string;
   /** Signs one requirement that passed the policy check → PAYMENT-SIGNATURE header value */
-  sign(resource: PaymentRequired['resource'], requirement: PaymentRequirements): Promise<string>;
+  sign(resource: PaymentRequired['resource'], requirement: PaymentRequirements, extensions?: Record<string, unknown>): Promise<string>;
   /** Number of signatures made in this process */
   readonly signedCount: number;
   balances(): Promise<Record<string, string>>;
@@ -51,8 +51,9 @@ export async function loadWallet(keyPath: string, policy: PayPolicy, rpcUrl?: st
       signed++;
       return sig;
     },
-    async sign(resource, requirement) {
-      const payload = await client.createPaymentPayload({ x402Version: 2, resource, accepts: [requirement] } as PaymentRequired);
+    async sign(resource, requirement, extensions) {
+      // extensions: only the payment-identifier echo (X402_PAYMENT_ID=on); the official client copies them into the payload
+      const payload = await client.createPaymentPayload({ x402Version: 2, resource, accepts: [requirement], ...(extensions ? { extensions } : {}) } as PaymentRequired);
       signed++;
       return encodePaymentSignatureHeader(payload);
     },

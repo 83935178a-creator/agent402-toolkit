@@ -58,6 +58,8 @@ export interface PayServerDeps {
   attestation?: import('./attestation.js').AttestationPolicy;
   /** Opt-in pause after N refused payment attempts in a row (X402_PAUSE_AFTER_REFUSALS) */
   pauseAfterRefusals?: number;
+  /** Opt-in payment-identifier echo (X402_PAYMENT_ID) */
+  paymentId?: boolean;
   /** Read-only reader of standing SPL allowances (delegates) on the wallet's token accounts (rpcAllowances). Missing = not shown */
   allowances?: (owner: string, mints: Record<string, string | undefined>) => Promise<TokenAllowance[] | null>;
 }

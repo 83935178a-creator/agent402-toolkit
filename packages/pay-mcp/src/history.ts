@@ -25,6 +25,8 @@ export interface HistoryEntry {
   signed: boolean;
   /** Seller's signed receipt (public evidence; contains no keys): signer, check result, and the receipt as received */
   receipt?: { signer: string | null; verified: boolean; reasons: string[]; token: string };
+  /** x402 payment-identifier sent with this payment (X402_PAYMENT_ID=on and the seller declared the extension) */
+  paymentId?: string;
 }
 
 export interface History {

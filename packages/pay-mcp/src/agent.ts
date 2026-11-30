@@ -41,6 +41,33 @@ export interface AgentDeps {
   /** Opt-in (X402_PAUSE_AFTER_REFUSALS=N): after N refused payment attempts in a row, refuse every x402_fetch call (nothing
    *  fetched or signed) until pay-mcp restarts. Only adds refusals; a paid or free (not_required) request resets the count. Missing = off */
   pauseAfterRefusals?: number;
+  /** Opt-in (X402_PAYMENT_ID=on): when the chosen Solana option's 402 declares the x402 `payment-identifier` extension, send a new
+   *  payment id with the payment (the seller can then answer a repeat of the same paid request without charging again).
+   *  Adds no payment and loosens no rule; Base options and sellers without the extension are unchanged. Missing = off */
+  paymentId?: boolean;
+}
+
+/** X402_PAYMENT_ID: unset, empty or 'off' = off; 'on' = on; anything else stops the server at start */
+export function paymentIdFromEnv(env: { X402_PAYMENT_ID?: string }): boolean {
+  const v = (env.X402_PAYMENT_ID ?? '').trim().toLowerCase();
+  if (!v || v === 'off') return false;
+  if (v === 'on') return true;
+  throw new Error("X402_PAYMENT_ID must be 'on' or 'off' (or unset)");
+}
+
+/** The id format of the x402 payment-identifier extension: 16..128 of [A-Za-z0-9_-]; here 'pay_' + 32 hex */
+export const PAYMENT_ID_PATTERN = /^[a-zA-Z0-9_-]{16,128}$/;
+export function newPaymentId(): string {
+  return `pay_${crypto.randomUUID().replace(/-/g, '')}`;
+}
+
+/** Echo of a declared payment-identifier extension with the id added (null when the 402 does not declare it as an object) */
+export function paymentIdExtension(declared: unknown, id: string): Record<string, unknown> | null {
+  const decl = declared && typeof declared === 'object' && !Array.isArray(declared) ? (declared as Record<string, unknown>)['payment-identifier'] : undefined;
+  if (!decl || typeof decl !== 'object' || Array.isArray(decl)) return null;
+  const d = decl as Record<string, unknown>;
+  const info = d.info && typeof d.info === 'object' && !Array.isArray(d.info) ? (d.info as Record<string, unknown>) : {};
+  return { 'payment-identifier': { ...d, info: { ...info, id } } };
 }
 
 /** X402_PAUSE_AFTER_REFUSALS: unset or empty = off; otherwise a whole number 1..1000 (anything else stops the server at start) */
@@ -63,7 +90,7 @@ export interface FetchOutcome {
   result: PaymentResult | 'not_required';
   httpStatus?: number;
   reasons?: string[];
-  payment?: { asset: string | null; mint: string; amount: string; payTo: string; network: string; settlementTx?: string };
+  payment?: { asset: string | null; mint: string; amount: string; payTo: string; network: string; settlementTx?: string; /** X402_PAYMENT_ID=on only: the payment id sent */ paymentId?: string };
   body?: unknown;
   /** Policy evaluation result (the reason for each condition when rejected) */
   options?: { asset: string | null; mint: string; amount: string; payTo: string; network: string; ok: boolean; reasons: string[] }[];
@@ -236,7 +263,7 @@ export function createAgent(d: AgentDeps) {
       return { result: 'refused', reasons, options, ...(a.lock ? { lock: a.lock } : {}), ...(a.attestation ? { attestation: a.attestation } : {}) };
     }
     const r: PaymentRequirements = a.chosen.requirement;
-    const pay = { network: r.network, asset: a.chosen.asset ?? undefined, mint: r.asset, amount: r.amount, payTo: r.payTo };
+    const pay: { network: string; asset?: string; mint: string; amount: string; payTo: string; paymentId?: string } = { network: r.network, asset: a.chosen.asset ?? undefined, mint: r.asset, amount: r.amount, payTo: r.payTo };
     const refuse = (result: PaymentResult, reasons: string[]): FetchOutcome => {
       record({ ...base, ...pay, result, reasons, signed: false });
       return { result, reasons, options, payment: { asset: a.chosen!.asset, mint: r.asset, amount: r.amount, payTo: r.payTo, network: r.network } };
@@ -260,8 +287,10 @@ export function createAgent(d: AgentDeps) {
     }
 
     // Sign (only once per request)
+    const pid = d.paymentId && !onBase ? (() => { const id = newPaymentId(); const ext = paymentIdExtension((a.pr as { extensions?: unknown }).extensions, id); return ext ? { id, ext } : null; })() : null;
+    if (pid) pay.paymentId = pid.id;
     let header: string;
-    try { header = await wallet.sign(a.pr.resource, r); } catch (e) {
+    try { header = pid ? await wallet.sign(a.pr.resource, r, pid.ext) : await wallet.sign(a.pr.resource, r); } catch (e) {
       if (!(e instanceof EvmAuthorizationMismatch)) throw e;
       // Signed but the signed values differ from what was checked: nothing is sent
       record({ ...base, ...pay, result: 'refused', reasons: [e.message], signed: true });
@@ -280,7 +309,7 @@ export function createAgent(d: AgentDeps) {
       const msg = (e instanceof Error ? e.message : String(e)).slice(0, 200);
       const reasons = [`network_error_after_signing: ${msg}; the payment may have settled, check the seller or the chain before paying for this request again`];
       record({ ...base, ...pay, result: 'unknown', reasons, signed: true });
-      return { result: 'unknown', reasons, payment: { asset: a.chosen.asset, mint: r.asset, amount: r.amount, payTo: r.payTo, network: r.network } };
+      return { result: 'unknown', reasons, payment: { asset: a.chosen.asset, mint: r.asset, amount: r.amount, payTo: r.payTo, network: r.network, ...(pid ? { paymentId: pid.id } : {}) } };
     }
     const body = parseBody(buf);
     if (res.ok) {
@@ -295,7 +324,7 @@ export function createAgent(d: AgentDeps) {
       const receipt = rc ? { signer: rc.signer, verified: rc.verified, reasons: rc.reasons, token: rc.token } : undefined;
       record({ ...base, ...pay, result: 'paid', httpStatus: res.status, settlementTx: tx, signed: true, ...(receipt ? { receipt } : {}) });
       const near = nearLimits(d.policy, d.history.today(now()));
-      return { result: 'paid', httpStatus: res.status, body, payment: { asset: a.chosen.asset, mint: r.asset, amount: r.amount, payTo: r.payTo, network: r.network, settlementTx: tx }, ...(a.choice ? { choice: a.choice } : {}), ...(a.lock ? { lock: a.lock } : {}), ...(receipt ? { receipt } : {}), ...(near.length ? { warnings: near } : {}) };
+      return { result: 'paid', httpStatus: res.status, body, payment: { asset: a.chosen.asset, mint: r.asset, amount: r.amount, payTo: r.payTo, network: r.network, settlementTx: tx, ...(pid ? { paymentId: pid.id } : {}) }, ...(a.choice ? { choice: a.choice } : {}), ...(a.lock ? { lock: a.lock } : {}), ...(receipt ? { receipt } : {}), ...(near.length ? { warnings: near } : {}) };
     }
     const reason = typeof body === 'object' && body && 'reason' in body ? String((body as { reason: unknown }).reason) : `http_${res.status}`;
     const result: PaymentResult = res.status === 402 ? 'rejected_by_server' : res.headers.get('x-payment-status') === 'not-settled' || res.status === 409 ? 'failed' : 'unknown';
