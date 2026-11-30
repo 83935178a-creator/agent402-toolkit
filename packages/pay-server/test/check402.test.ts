@@ -167,7 +167,7 @@ describe('check arguments and output (queue 186, 187, 188)', () => {
 });
 
 describe('check --discovery (queue 240): /openapi.json and /.well-known/x402 the way x402scan reads them', () => {
-  const paidOp = (o: Record<string, unknown> = {}) => ({ responses: { '200': { description: 'ok' }, '402': { description: 'Payment required' } }, 'x-payment-info': { protocols: ['x402'], price: { mode: 'fixed', currency: 'USD', amount: '0.05' } }, ...o });
+  const paidOp = (o: Record<string, unknown> = {}) => ({ responses: { '200': { description: 'ok' }, '402': { description: 'Payment required' } }, 'x-payment-info': { protocols: [{ x402: {} }], price: { mode: 'fixed', currency: 'USD', amount: '0.05' } }, ...o });
   const oa = (paths: Record<string, unknown> = { '/paid': { get: paidOp() } }, o: Record<string, unknown> = {}) => ({ status: 200, body: JSON.stringify({ openapi: '3.1.0', info: { title: 't', version: '1' }, paths, ...o }) });
   const wk = (b: unknown = { version: 1, resources: [URL0] }) => ({ status: 200, body: JSON.stringify(b) });
   const dc = (openapi: unknown, wellKnown: unknown) => inspectDiscovery({ openapi: openapi as never, wellKnown: wellKnown as never }, URL0).map((x) => `${x.level}:${x.code}`);
@@ -176,7 +176,7 @@ describe('check --discovery (queue 240): /openapi.json and /.well-known/x402 the
     const c = dc(oa(), wk());
     expect(c.filter((x) => !x.startsWith('ok:'))).toEqual([]);
     expect(c).toEqual(['ok:payment_info', 'ok:well_known']);
-    expect(dc(oa({ '/paid': { post: paidOp({ 'x-payment-info': { protocols: ['x402'], price: { mode: 'dynamic', currency: 'USD', min: '0.01', max: '1.00' } } }) } }), wk())).toEqual(['ok:payment_info', 'ok:well_known']);
+    expect(dc(oa({ '/paid': { post: paidOp({ 'x-payment-info': { protocols: [{ x402: {} }], price: { mode: 'dynamic', currency: 'USD', min: '0.01', max: '1.00' } } }) } }), wk())).toEqual(['ok:payment_info', 'ok:well_known']);
   });
   it('missing documents are notes, not fixes', () => {
     expect(dc({ status: 404, body: '' }, { status: 404, body: '' })).toEqual(['note:openapi_missing', 'note:well_known_missing', 'note:discovery_docs_missing']);
@@ -189,12 +189,19 @@ describe('check --discovery (queue 240): /openapi.json and /.well-known/x402 the
     expect(dc(oa({ '/paid': { get: paidOp({ responses: { '200': {} } }) } }), wk())).toContain('fix:payment_info_no_402');
     expect(dc(oa({ '/paid': { get: paidOp({ 'x-payment-info': { protocols: [], price: { mode: 'fixed', currency: 'USD', amount: '0.05' } } }) } }), wk())).toContain('fix:payment_info_protocols');
     for (const price of [{ mode: 'fixed', currency: 'USD', amount: '$0.05' }, { mode: 'fixed', currency: 'EUR', amount: '1' }, { mode: 'dynamic', currency: 'USD', min: '2', max: '1' }, { mode: 'tiered', currency: 'USD' }])
-      expect(dc(oa({ '/paid': { get: paidOp({ 'x-payment-info': { protocols: ['x402'], price } }) } }), wk())).toContain('fix:payment_info_price');
+      expect(dc(oa({ '/paid': { get: paidOp({ 'x-payment-info': { protocols: [{ x402: {} }], price } }) } }), wk())).toContain('fix:payment_info_price');
     expect(dc(oa(), wk({ version: 2, resources: [URL0] }))).toContain('fix:well_known_version');
     expect(dc(oa(), wk({ version: 1, resources: [] }))).toContain('fix:well_known_resources');
     expect(dc(oa(), wk({ version: 1, resources: ['/paid'] }))).toContain('note:well_known_resource_relative');
     expect(dc(oa(), wk({ version: 1, resources: ['GET /paid'] }))).not.toContain('fix:well_known_resources');
     expect(dc(oa(), wk({ version: 1, resources: ['http://seller.example/paid'] }))).toContain('fix:well_known_resource_url');
+  });
+  it('agentcash compatibility (2026-11-30 compare): string protocols with a structured price are a fix; legacy flat price is a note', () => {
+    expect(dc(oa({ '/paid': { get: paidOp({ 'x-payment-info': { protocols: ['x402'], price: { mode: 'fixed', currency: 'USD', amount: '0.05' } } }) } }), wk())).toContain('fix:payment_info_protocols_strings');
+    const legacy = dc(oa({ '/paid': { get: paidOp({ 'x-payment-info': { protocols: ['x402'], price: '$0.01' } }) } }), wk());
+    expect(legacy).toContain('note:payment_info_price_legacy');
+    expect(legacy).not.toContain('fix:payment_info_price');
+    expect(legacy).not.toContain('fix:payment_info_protocols_strings');
   });
   it('shapes seen in the field: protocol objects, a $0 sign-in route, resources as objects (2026-11-29 sweep)', () => {
     const c = dc(oa({ '/paid': { get: paidOp({ 'x-payment-info': { protocols: [{ x402: {} }, { mpp: { method: 'tempo' } }], price: { mode: 'dynamic', currency: 'USD', min: '0.002', max: '0.004' } } }) } }), wk({ version: 1, resources: [{ url: URL0, summary: 'x' }] }));
@@ -202,7 +209,7 @@ describe('check --discovery (queue 240): /openapi.json and /.well-known/x402 the
     expect(c).toContain('ok:payment_info');
     expect(c).toContain('note:well_known_resource_object');
     expect(c).not.toContain('note:well_known_url_not_listed');
-    const z = dc(oa({ '/paid': { get: paidOp({ 'x-payment-info': { protocols: ['x402'], price: { mode: 'fixed', currency: 'USD', amount: '0' } } }) } }), wk());
+    const z = dc(oa({ '/paid': { get: paidOp({ 'x-payment-info': { protocols: [{ x402: {} }], price: { mode: 'fixed', currency: 'USD', amount: '0' } } }) } }), wk());
     expect(z).toContain('note:payment_info_price_zero');
     expect(z.filter((x) => x.startsWith('fix:'))).toEqual([]);
   });
@@ -211,7 +218,7 @@ describe('check --discovery (queue 240): /openapi.json and /.well-known/x402 the
     expect(c).toContain('note:openapi_url_not_listed');
     expect(c).toContain('note:well_known_url_not_listed');
     expect(dc(oa({ '/x': { get: { responses: {} } } }), wk())).toContain('note:openapi_no_payment_info');
-    expect(dc(oa({ '/paid': { get: paidOp({ 'x-payment-info': { protocols: ['x402'], price: { mode: 'fixed', currency: 'USD', amount: '50000' } } }) } }), wk())).toContain('note:payment_info_amount_units');
+    expect(dc(oa({ '/paid': { get: paidOp({ 'x-payment-info': { protocols: [{ x402: {} }], price: { mode: 'fixed', currency: 'USD', amount: '50000' } } }) } }), wk())).toContain('note:payment_info_amount_units');
   });
   it('reads OpenAPI path templates and a servers base path (2026-11-30 sweep: Blocksize /v1/vwap/{pair}, EarnFi servers /api/ai-agent/v1)', () => {
     const tpl = inspectDiscovery({ openapi: oa({ '/v1/vwap/{pair}': { get: paidOp() } }) as never, wellKnown: wk() as never }, 'https://seller.example/v1/vwap/BTC-USD').map((x) => `${x.level}:${x.code}`);
@@ -253,7 +260,7 @@ describe('check --discovery (queue 240): /openapi.json and /.well-known/x402 the
 });
 
 describe('check --discovery compares the listed price with the 402 amount (queue 260)', () => {
-  const paidOp = (price: unknown) => ({ responses: { '402': { description: 'Payment required' } }, 'x-payment-info': { protocols: ['x402'], price } });
+  const paidOp = (price: unknown) => ({ responses: { '402': { description: 'Payment required' } }, 'x-payment-info': { protocols: [{ x402: {} }], price } });
   const oa = (price: unknown, method = 'get') => ({ status: 200, body: JSON.stringify({ openapi: '3.1.0', info: { title: 't', version: '1' }, paths: { '/paid': { [method]: paidOp(price) } } }) });
   const wk = { status: 200, body: JSON.stringify({ version: 1, resources: [URL0] }) };
   const run = (price: unknown, amounts: string[], method: 'GET' | 'POST' = 'GET', opMethod = 'get') =>

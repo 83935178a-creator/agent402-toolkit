@@ -32,7 +32,7 @@ export function openApiX402(priceUsd: string | undefined, origin: string, descri
         post: {
           operationId: 'x402Job',
           summary: title,
-          'x-payment-info': { protocols: ['x402'], price: { mode: 'fixed', currency: 'USD', amount } },
+          'x-payment-info': { protocols: [{ x402: {} }], price: { mode: 'fixed', currency: 'USD', amount } },
           requestBody: { required: true, content: { 'application/json': { schema: inputSchema ?? { type: 'object' } } } },
           responses: {
             '200': { description: 'The job result (paid).' },

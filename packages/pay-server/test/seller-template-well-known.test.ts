@@ -43,7 +43,7 @@ describe('seller template: /.well-known/x402', () => {
     expect(doc.info).toEqual({ title: 'Convert CSV', version: '1' });
     expect(doc.servers).toEqual([{ url: 'https://seller.example' }]);
     const op = doc.paths[X402_JOB_PATH].post;
-    expect(op['x-payment-info']).toEqual({ protocols: ['x402'], price: { mode: 'fixed', currency: 'USD', amount: '0.05' } });
+    expect(op['x-payment-info']).toEqual({ protocols: [{ x402: {} }], price: { mode: 'fixed', currency: 'USD', amount: '0.05' } });
     expect(Object.keys(op.responses)).toContain('402');
     expect(Object.keys(doc.paths)).toEqual([X402_JOB_PATH]);
     expect(openApiX402('0.05', ORIGIN, '', { type: 'object', required: ['csv'] }) as any).toMatchObject({ info: { title: 'x402 job' }, paths: { [X402_JOB_PATH]: { post: { requestBody: { content: { 'application/json': { schema: { required: ['csv'] } } } } } } } });

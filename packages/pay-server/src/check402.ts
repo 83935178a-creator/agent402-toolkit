@@ -294,11 +294,15 @@ function inspectOpenapi(doc: Record<string, unknown>, reqPath: string): Finding[
       const pi = isObj(op['x-payment-info']) ? op['x-payment-info'] : {};
       // Seen in the field (2026-11-29 sweep): ["x402"] and [{"x402": {...}}, {"mpp": {...}}]; both name the protocols
       const protocols = Array.isArray(pi.protocols) ? pi.protocols.flatMap((x): string[] => typeof x === 'string' && x.length > 0 ? [x] : isObj(x) && Object.keys(x).length === 1 ? Object.keys(x) : []) : [];
-      if (!protocols.length) out.push(f('fix', 'payment_info_protocols', `${label}: x-payment-info.protocols is missing or empty (for example ["x402"] or [{"x402": {}}]).`));
+      if (!protocols.length) out.push(f('fix', 'payment_info_protocols', `${label}: x-payment-info.protocols is missing or empty (for example [{"x402": {}}]).`));
+      // Compared with @agentcash/discovery 1.7.5 (x402scan's discovery runtime) on 2026-11-30: with a structured price, string
+      // protocol entries fail its schema and the price is dropped from the listing. Objects ([{"x402": {}}]) keep it.
+      else if (isObj(pi.price) && (pi.protocols as unknown[]).some((x) => typeof x === 'string')) out.push(f('fix', 'payment_info_protocols_strings', `${label}: x-payment-info.protocols lists strings; with a structured price write them as objects ([{"x402": {}}]) or OpenAPI-first discovery tools drop the price.`));
       else if (!protocols.includes('x402')) out.push(f('note', 'payment_info_not_x402', `${label}: x-payment-info.protocols does not list "x402".`));
       const price = isObj(pi.price) ? pi.price : null;
       const text = price ? priceText(price) : null;
       if (price && price.mode === 'fixed' && price.currency === 'USD' && typeof price.amount === 'string' && DECIMAL.test(price.amount) && Number(price.amount) === 0) out.push(f('note', 'payment_info_price_zero', `${label}: x-payment-info price is 0 USD (a free or sign-in route); payment-only buyers will not call it as a paid route.`));
+      else if (!price && (typeof pi.price === 'string' && pi.price.length > 0 || typeof pi.pricingMode === 'string' || typeof pi.minPrice === 'string')) out.push(f('note', 'payment_info_price_legacy', `${label}: x-payment-info uses the legacy flat price fields; discovery tools still parse them, but the structured shape {price: {mode, currency, amount}} is the current one.`));
       else if (!text) out.push(f('fix', 'payment_info_price', `${label}: x-payment-info.price must be {mode: "fixed", currency: "USD", amount: "0.05"} or {mode: "dynamic", currency: "USD", min: "0.01", max: "1.00"} (dollars as decimal strings).`));
       else if (price!.mode === 'fixed' && /^\d+$/.test(String(price!.amount)) && Number(price!.amount) >= 1000) out.push(f('note', 'payment_info_amount_units', `${label}: x-payment-info.price.amount is ${price!.amount} USD; this price is in dollars, not token units (the 402 amount is the one in token units).`));
       const responses = isObj(op.responses) ? op.responses : {};
