@@ -56,6 +56,8 @@ export interface PayServerDeps {
   /** Opt-in bond preference for 402 extensions.bond (X402_BOND_PREFER) */
   bond402?: import('./agent.js').AgentDeps['bond402'];
   attestation?: import('./attestation.js').AttestationPolicy;
+  /** Opt-in pause after N refused payment attempts in a row (X402_PAUSE_AFTER_REFUSALS) */
+  pauseAfterRefusals?: number;
   /** Read-only reader of standing SPL allowances (delegates) on the wallet's token accounts (rpcAllowances). Missing = not shown */
   allowances?: (owner: string, mints: Record<string, string | undefined>) => Promise<TokenAllowance[] | null>;
 }

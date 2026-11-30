@@ -5,10 +5,12 @@
 //   X402_HISTORY_PATH  payment history JSONL (default ~/.agent402/payments.jsonl)
 //   X402_ALLOWED_NETWORKS / X402_PREFER_NETWORK / X402_EVM_KEY_PATH  Base (EVM) per-request payments, off by default (evm-config.ts)
 //   X402_ATTESTATION_SIGNERS / X402_ATTESTATION_REQUIRED  check a caller-attached signed attestation about the receiver offline; off by default (attestation.ts)
+//   X402_PAUSE_AFTER_REFUSALS  after N refused payment attempts in a row, refuse every payment until restart; off by default (agent.ts)
 //   X402_BOND_PREFER / X402_UNBONDED_CONFIRM_ABOVE_USD  check a 402 extensions.bond claim on chain, ask before paying an unbonded seller; off by default (bond-402.ts)
 // Allowlists (X402_ALLOWED_DOMAINS, X402_TRUSTED_PAY_TO) default to empty = reject everything
 // Commands: init (create a dedicated payment wallet key file), export-csv (payment history as CSV), verify-receipt, help
 import { attestationPolicyFromEnv } from './attestation.js';
+import { pauseAfterRefusalsFromEnv } from './agent.js';
 import { rpcAllowances } from './delegation.js';
 import { writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -156,6 +158,6 @@ if (cmd === 'init') {
     bondDirectoryUrl: directoryUrlFromEnv(process.env.X402_BOND_DIRECTORY_URL), readTx: rpcReadTx(rpc),
     bondV2Program: resolveV2Program(process.env, rpc), bondV2Policy: bondV2PolicyFromEnv(process.env),
     mcpTasks: mcpTasksFromEnv(process.env.X402_MCP_TASKS), evm, evmWallet, allowances: rpcAllowances(rpc),
-    attestation: attestationPolicyFromEnv(process.env),
+    attestation: attestationPolicyFromEnv(process.env), pauseAfterRefusals: pauseAfterRefusalsFromEnv(process.env),
     bond402: (() => { const prefer = bondPreferPolicy(process.env); const prog = resolveV2Program(process.env, rpc); return { prefer, check: prefer.prefer && prog && policy.mints.USDC ? { fetch, rpcUrl: rpc, v2Program: prog, usdcMint: policy.mints.USDC } : null }; })() }).connect(new StdioServerTransport());
 }

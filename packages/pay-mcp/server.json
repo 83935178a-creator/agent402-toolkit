@@ -310,6 +310,13 @@
           "isRequired": false,
           "format": "string",
           "isSecret": false
+        },
+        {
+          "name": "X402_PAUSE_AFTER_REFUSALS",
+          "description": "After this many refused payment attempts in a row (1-1000), refuse every x402_fetch call until pay-mcp restarts. A paid or free request resets the count. Default off.",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false
         }
       ]
     }

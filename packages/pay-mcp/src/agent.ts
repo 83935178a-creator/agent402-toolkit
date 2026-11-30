@@ -38,7 +38,20 @@ export interface AgentDeps {
   bond402?: { prefer: BondPreferPolicy; check: BondCheckDeps | null };
   /** Opt-in (X402_ATTESTATION_SIGNERS): check a caller-attached signed attestation about the receiver, offline. Only adds a refusal or a confirmation */
   attestation?: AttestationPolicy;
+  /** Opt-in (X402_PAUSE_AFTER_REFUSALS=N): after N refused payment attempts in a row, refuse every x402_fetch call (nothing
+   *  fetched or signed) until pay-mcp restarts. Only adds refusals; a paid or free (not_required) request resets the count. Missing = off */
+  pauseAfterRefusals?: number;
 }
+
+/** X402_PAUSE_AFTER_REFUSALS: unset or empty = off; otherwise a whole number 1..1000 (anything else stops the server at start) */
+export function pauseAfterRefusalsFromEnv(env: { X402_PAUSE_AFTER_REFUSALS?: string }): number | undefined {
+  const v = (env.X402_PAUSE_AFTER_REFUSALS ?? '').trim();
+  if (!v || v.toLowerCase() === 'off') return undefined;
+  if (!/^\d+$/.test(v) || Number(v) < 1 || Number(v) > 1000) throw new Error('X402_PAUSE_AFTER_REFUSALS must be a whole number from 1 to 1000 (or unset)');
+  return Number(v);
+}
+
+export const PAUSED_AFTER_REFUSALS = 'paused_after_refusals';
 
 export interface RequestSpec { url: string; method?: string; headers?: Record<string, string>; body?: string; /** signed attestation about the receiver (only read when X402_ATTESTATION_SIGNERS is set) */ attestation?: string }
 
@@ -290,8 +303,26 @@ export function createAgent(d: AgentDeps) {
     return { result, httpStatus: res.status, reasons: [reason], body };
   }
 
+  // Opt-in pause: counts refused payment attempts in a row; quotes never count
+  const pauseAt = d.pauseAfterRefusals;
+  let refusedInARow = 0;
+  async function guardedPay(spec: RequestSpec & { quoteId?: string }): Promise<FetchOutcome> {
+    if (pauseAt && refusedInARow >= pauseAt) {
+      const reasons = [`${PAUSED_AFTER_REFUSALS}: ${refusedInARow} refused payment attempts in a row (X402_PAUSE_AFTER_REFUSALS=${pauseAt}); every x402_fetch call is refused until pay-mcp restarts`];
+      record({ url: spec.url, host: host(spec.url), result: 'refused', reasons, signed: false });
+      return { result: 'refused', reasons };
+    }
+    const o = await payAndFetch(spec);
+    if (!pauseAt) return o;
+    if (o.result === 'refused') {
+      refusedInARow++;
+      if (refusedInARow >= pauseAt) return { ...o, warnings: [...(o.warnings ?? []), `${PAUSED_AFTER_REFUSALS}: this was refused attempt ${refusedInARow} in a row; payments are now paused until pay-mcp restarts`] };
+    } else if (o.result === 'paid' || o.result === 'not_required') refusedInARow = 0;
+    return o;
+  }
+
   return {
     quote: async (spec: RequestSpec) => withDeprecation(await quote(spec)),
-    payAndFetch: async (spec: RequestSpec & { quoteId?: string }) => withDeprecation(await payAndFetch(spec)),
+    payAndFetch: async (spec: RequestSpec & { quoteId?: string }) => withDeprecation(await guardedPay(spec)),
   };
 }
