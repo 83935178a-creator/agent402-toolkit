@@ -328,7 +328,13 @@ function inspectWellKnown(doc: Record<string, unknown>, req: URL): Finding[] {
     if (r === null) continue;
     let u: URL | null = null;
     try { u = new URL(r); } catch { /* relative or "METHOD /path" */ }
-    if (!u) { out.push(f('note', 'well_known_resource_relative', `/.well-known/x402 resource "${r.slice(0, 80)}" is not a full URL; the x402scan spec lists full https URLs.`)); continue; }
+    if (!u) {
+      out.push(f('note', 'well_known_resource_relative', `/.well-known/x402 resource "${r.slice(0, 80)}" is not a full URL; the x402scan spec lists full https URLs.`));
+      // A relative entry ("/path" or "METHOD /path", seen in the field) still lists the route on this origin
+      const path = r.trim().replace(/^[A-Z]+\s+/, '').split(/[?#]/)[0];
+      if (path.startsWith('/') && path === req.pathname) listed = true;
+      continue;
+    }
     if (u.protocol !== 'https:' && !isLocal(u.hostname)) out.push(f('fix', 'well_known_resource_url', `/.well-known/x402 resource ${r} is not https.`));
     if (u.hostname !== req.hostname) out.push(f('note', 'well_known_resource_host', `/.well-known/x402 resource ${r} is on another host.`));
     if (u.origin === req.origin && u.pathname === req.pathname) listed = true;

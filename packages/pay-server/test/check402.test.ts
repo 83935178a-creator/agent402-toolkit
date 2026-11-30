@@ -194,6 +194,10 @@ describe('check --discovery (queue 240): /openapi.json and /.well-known/x402 the
     expect(dc(oa(), wk({ version: 1, resources: [] }))).toContain('fix:well_known_resources');
     expect(dc(oa(), wk({ version: 1, resources: ['/paid'] }))).toContain('note:well_known_resource_relative');
     expect(dc(oa(), wk({ version: 1, resources: ['GET /paid'] }))).not.toContain('fix:well_known_resources');
+    // relative entries still count as listing the checked route (Syntalic-style "GET /path", 2026-11-30)
+    expect(dc(oa(), wk({ version: 1, resources: ['GET /paid'] }))).not.toContain('note:well_known_url_not_listed');
+    expect(dc(oa(), wk({ version: 1, resources: ['/paid'] }))).not.toContain('note:well_known_url_not_listed');
+    expect(dc(oa(), wk({ version: 1, resources: ['GET /other'] }))).toContain('note:well_known_url_not_listed');
     expect(dc(oa(), wk({ version: 1, resources: ['http://seller.example/paid'] }))).toContain('fix:well_known_resource_url');
   });
   it('agentcash compatibility (2026-11-30 compare): string protocols with a structured price are a fix; legacy flat price is a note', () => {
