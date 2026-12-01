@@ -40,7 +40,8 @@ function directoryUrlFromEnv(v: string | undefined): string | null | undefined {
   return t;
 }
 import { loadWallet, type Wallet } from './wallet.js';
-import { loadEvmWallet } from './evm-wallet.js';
+// Base wallet code (viem, @x402/evm) is imported only when Base is turned on — see evm-load.ts
+import { loadEvmWalletLazy } from './evm-load.js';
 
 const DEFAULT_HISTORY = join(homedir(), '.agent402', 'payments.jsonl');
 const HELP = `@agent402-dev/pay-mcp
@@ -148,7 +149,7 @@ if (cmd === 'init') {
     : null;
   // Base wallet only when base is allowed and a key file is set; on any error, Base options are refused (Solana is unaffected)
   const evmWallet: Wallet | null = evm.evmNetwork && evm.evmKeyPath
-    ? await loadEvmWallet(evm.evmKeyPath, evm.evmNetwork, policy).catch((e) => {
+    ? await loadEvmWalletLazy(evm.evmKeyPath, evm.evmNetwork, policy).catch((e) => {
       console.error(`[a402-pay] could not load the Base key, Base payments are refused: ${(e as Error).message}`);
       return null;
     })

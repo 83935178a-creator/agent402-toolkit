@@ -8,7 +8,7 @@ import { checkCommitment, type CommitmentResult } from './commitment.js';
 import type { AccountsFetcher } from './locks.js';
 import { A402_DEPRECATION_WARNING, chooseWithReason, domainCheck, evaluate, resolveResourceUrl, isEvmRequirement, nearLimits, needsLock, type Evaluated, type PayPolicy } from './policy.js';
 import type { EvmConfig } from './evm-config.js';
-import { EvmAuthorizationMismatch } from './evm-wallet.js';
+import { EvmAuthorizationMismatch } from './evm-errors.js';
 import { checkReceipt, RECEIPT_HEADER } from './receipt.js';
 import { discoverySummary, type DiscoverySummary } from './discovery.js';
 import { MPP_NOT_PAID, mppOption, parseMppChallenges } from './mpp.js';

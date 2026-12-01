@@ -117,6 +117,8 @@ Per-request x402 payments can also use USDC on Base, next to Solana. **Off by de
 | Network to use when an option passes on both | `X402_PREFER_NETWORK` | `solana` |
 | Base wallet key file (path only; never printed) | `X402_EVM_KEY_PATH` | not set → every Base payment refused |
 
+Base signing needs the add-on package `@agent402-dev/pay-mcp-evm` (same version as pay-mcp). It carries the EVM libraries (`viem`, `@x402/evm`), which pay-mcp loads only when Base is turned on, so Solana-only installs stay small and start faster. Start the server with both packages: `npx -y -p @agent402-dev/pay-mcp -p @agent402-dev/pay-mcp-evm agent402-pay-mcp`. Without the add-on, the server still starts, prints one `evm_addon_missing` line naming the package, and refuses every Base option; Solana payments are unaffected.
+
 Example (Claude Code), starting on the testnets: `X402_NETWORK=devnet` pairs Solana devnet with Base Sepolia.
 
 ```bash
@@ -127,7 +129,7 @@ claude mcp add a402-pay \
   -e X402_EVM_KEY_PATH=<Base key file, one 0x private key> \
   -e X402_ALLOWED_DOMAINS=<api.example.com> \
   -e X402_TRUSTED_PAY_TO=<Solana recipient>,<0x recipient> \
-  -- npx -y @agent402-dev/pay-mcp
+  -- npx -y -p @agent402-dev/pay-mcp -p @agent402-dev/pay-mcp-evm agent402-pay-mcp
 ```
 
 Start on the testnets and switch to `X402_NETWORK=mainnet` only after a test payment went through. The limits keep their defaults unless you set them.

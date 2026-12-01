@@ -1,6 +1,6 @@
 // Build the npm packages into out/npm/<package> with tsc. Does not publish (the release workflow or a human does).
 // Usage: npx tsx scripts/prepare-npm.ts   then, in each folder: npm pack --dry-run
-// Six packages: @agent402-dev/check-engine, check-mcp (depends on the engine), pay-server, pay-mcp, bond-client, bond-seller-mcp (depends on pay-server). Each README is packages/<p>/README.md as is (same file on GitHub and npm).
+// Seven packages (pay-mcp-evm is the Base add-on, built by makeEvmAddon): @agent402-dev/check-engine, check-mcp (depends on the engine), pay-server, pay-mcp, bond-client, bond-seller-mcp (depends on pay-server). Each README is packages/<p>/README.md as is (same file on GitHub and npm).
 import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -59,6 +59,40 @@ function make(dir: string, pkg: Record<string, unknown>, localDeps: string[] = [
 }
 const deps = (p: string, map: Record<string, string> = {}) =>
   Object.fromEntries(Object.entries(devDeps(p)).map(([k, v]) => [k, map[k] ?? v]));
+/** Base (EVM) libraries that ship in @agent402-dev/pay-mcp-evm instead of pay-mcp */
+const EVM_ADDON_DEPS = ['viem', '@x402/evm'] as const;
+const withoutEvm = (d: Record<string, string>) => Object.fromEntries(Object.entries(d).filter(([k]) => !(EVM_ADDON_DEPS as readonly string[]).includes(k)));
+const evmOnly = (d: Record<string, string>) => Object.fromEntries(Object.entries(d).filter(([k]) => (EVM_ADDON_DEPS as readonly string[]).includes(k)));
+
+function makeEvmAddon() {
+  const out = join(root, 'pay-mcp-evm');
+  if (existsSync(out)) rmSync(out, { recursive: true, force: true });
+  mkdirSync(join(out, 'dist'), { recursive: true });
+  const version = versionOf('pay-mcp');
+  const pmDeps = devDeps('pay-mcp');
+  for (const k of EVM_ADDON_DEPS) if (!pmDeps[k]) throw new Error(`pay-mcp-evm: ${k} missing from packages/pay-mcp/package.json`);
+  cpSync('packages/pay-mcp/evm-addon/README.md', join(out, 'README.md'));
+  cpSync(existsSync('docs/legal/LICENSE-Apache-2.0.txt') ? 'docs/legal/LICENSE-Apache-2.0.txt' : 'LICENSE', join(out, 'LICENSE'));
+  cpSync(existsSync('docs/legal/NOTICE') ? 'docs/legal/NOTICE' : 'NOTICE', join(out, 'NOTICE'));
+  writeFileSync(join(out, 'dist', 'index.js'), `// Version marker only: this package carries viem and @x402/evm for @agent402-dev/pay-mcp's Base path.\nexport const PAY_MCP_EVM_VERSION = '${version}';\n`);
+  writeFileSync(join(out, 'dist', 'index.d.ts'), 'export declare const PAY_MCP_EVM_VERSION: string;\n');
+  const { publishConfig, ...rest } = common('pay-mcp');
+  writeFileSync(join(out, 'package.json'), JSON.stringify({
+    name: '@agent402-dev/pay-mcp-evm',
+    description: 'Add-on for @agent402-dev/pay-mcp: the Base (EVM) signing libraries, loaded only when Base per-request payments are turned on.',
+    keywords: ['x402', 'base', 'evm', 'usdc', 'mcp', 'agent402'],
+    main: './dist/index.js',
+    types: './dist/index.d.ts',
+    exports: { '.': { types: './dist/index.d.ts', default: './dist/index.js' } },
+    dependencies: evmOnly(pmDeps),
+    peerDependencies: { '@agent402-dev/pay-mcp': version },
+    ...rest,
+    homepage: 'https://github.com/agent402-dev/agent402-toolkit/tree/main/packages/pay-mcp#base-evm-per-request-payments-off-by-default',
+    publishConfig,
+    files: ['dist', 'README.md', 'LICENSE', 'NOTICE'],
+  }, null, 2) + '\n');
+  console.log(`built: ${out}`);
+}
 
 make('check-engine', {
   name: '@agent402-dev/check-engine',
@@ -121,9 +155,16 @@ make('pay-mcp', {
   mcpName: 'io.github.agent402-dev/a402-pay-mcp',
   bin: { 'agent402-pay-mcp': './dist/server.js' },
   exports: { './*': { types: './dist/*.d.ts', default: './dist/*.js' } },
-  // bond_deal_status uses only bond-client's rules; web3.js is not loaded
-  dependencies: deps('pay-mcp', { '@agent402-dev/bond-client': `^${versionOf('bond-client')}` }),
+  // bond_deal_status uses only bond-client's rules; web3.js is not loaded.
+  // Base (EVM) libraries are not dependencies: they come with the add-on @agent402-dev/pay-mcp-evm (queue 310, approval 103)
+  dependencies: withoutEvm(deps('pay-mcp', { '@agent402-dev/bond-client': `^${versionOf('bond-client')}` })),
+  peerDependencies: { '@agent402-dev/pay-mcp-evm': versionOf('pay-mcp') },
+  peerDependenciesMeta: { '@agent402-dev/pay-mcp-evm': { optional: true } },
 }, ['bond-client']);
+
+// @agent402-dev/pay-mcp-evm: carries viem and @x402/evm for pay-mcp's Base path (loaded by pay-mcp's evm-load.ts). No code of its own
+// beyond a version marker; the Base signing code stays in pay-mcp (evm-wallet.ts). Same version as pay-mcp.
+makeEvmAddon();
 
 make('bond-seller-mcp', {
   name: '@agent402-dev/bond-seller-mcp',

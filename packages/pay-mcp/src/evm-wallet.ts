@@ -1,5 +1,6 @@
 // Base (EVM) payment wallet: signs one x402 `exact` EIP-3009 authorization (USDC transferWithAuthorization) with a key file
 // on the user's computer (design docs/design/pay-mcp-evm.md ②④). Off unless base is in X402_ALLOWED_NETWORKS and X402_EVM_KEY_PATH is set.
+// Loaded lazily by evm-load.ts: viem and @x402/evm come with the add-on package @agent402-dev/pay-mcp-evm, not with pay-mcp itself.
 // The key never leaves this machine and never appears in output, errors or history: only the address is shown.
 // This module signs only a requirement that already passed every rule (policy.evaluate). After signing, the signed values are
 // checked again against the requirement and the fixed USDC domain; if anything differs the header is not returned (nothing is sent).
@@ -10,14 +11,13 @@ import { x402Client } from '@x402/fetch';
 import { ExactEvmScheme } from '@x402/evm/exact/client';
 import { getAddress, verifyTypedData, type Hex } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
+import { EvmAuthorizationMismatch } from './evm-errors.js';
 import { authorizationMatches, EVM_USDC, type EvmNetwork } from './evm-policy.js';
 import type { PayPolicy } from './policy.js';
 import type { Wallet } from './wallet.js';
 
-/** Thrown when a signed authorization does not match what was checked; the caller records it as refused (signed, not sent) */
-export class EvmAuthorizationMismatch extends Error {
-  constructor(public readonly detail: string) { super(`evm_authorization_mismatch: ${detail}`); }
-}
+// The error type lives in evm-errors.ts (no EVM libraries) and is re-exported here for existing imports
+export { EvmAuthorizationMismatch };
 
 const TRANSFER_WITH_AUTHORIZATION = {
   TransferWithAuthorization: [
