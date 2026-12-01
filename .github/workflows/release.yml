@@ -40,7 +40,7 @@ jobs:
         run: |
           set -euo pipefail
           # dependencies first
-          for p in check-engine bond-client check-mcp pay-server pay-mcp bond-seller-mcp; do
+          for p in check-engine bond-client check-mcp pay-server pay-mcp pay-mcp-evm bond-seller-mcp; do
             name=$(node -p "require('./out/npm/$p/package.json').name")
             ver=$(node -p "require('./out/npm/$p/package.json').version")
             if npm view "$name@$ver" version >/dev/null 2>&1; then
