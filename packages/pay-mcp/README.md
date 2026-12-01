@@ -53,6 +53,60 @@ Nothing is signed unless every rule passes. **With no configuration, every payme
 
 Other settings: `X402_KEYPAIR_PATH` (wallet key file, Solana CLI JSON; without it nothing is paid), `X402_NETWORK` (`mainnet` | `devnet`), `X402_RPC_URL`, `X402_PAY_WITH` (`USDC` | `PREQ`), `X402_HISTORY_PATH` (default `~/.agent402/payments.jsonl`).
 
+## Refusal codes
+A refused `x402_fetch` or `x402_quote` result carries `reasons`. Each reason starts with a code, optionally followed by `: ` and details (amounts, hosts, the variable to set). Match on the code, the part before the first `:`; the details are for people and may be reworded. A new rule adds a new code. `<asset>` is the lower-case asset name (for example `preq`).
+
+| Code | Refused because |
+|---|---|
+| `invalid_url` | the URL (or a relative `resource.url`) cannot be read |
+| `insecure_url` | not https (http only for localhost) |
+| `domain_not_allowed` | the host is not in `X402_ALLOWED_DOMAINS` (or the list is empty) |
+| `redirect_to_disallowed_domain` | a redirect points to a host that is not allowed; it is not contacted |
+| `too_many_redirects` | more redirects than allowed |
+| `invalid_payment_required_header` | the 402's `PAYMENT-REQUIRED` header cannot be decoded |
+| `resource_on_disallowed_domain` | the 402's `resource.url` is on a host that is not allowed, or a relative one that does not stay on the answering host |
+| `resource_url_protocol_relative` | (detail of the above) `resource.url` starts with `//` |
+| `resource_url_other_host` | (detail of the above) a relative `resource.url` resolves to another host |
+| `no_option_passes_policy` | no payment option in the 402 passes every rule; the per-option reasons follow |
+| `unsupported_scheme` | the option's scheme is not `exact` |
+| `wrong_network` | the option is for a network this server does not pay on |
+| `asset_not_allowed` | the asset is not in `X402_ALLOWED_ASSETS`, or is an unknown token |
+| `unsupported_transfer_method` | Base option that does not use EIP-3009 |
+| `eip712_domain_mismatch` | Base option whose `extra.name` / `extra.version` are not the USDC values |
+| `timeout_too_long` | Base option whose `maxTimeoutSeconds` is outside 1..3600 |
+| `pay_to_not_trusted` | the recipient is not in `X402_TRUSTED_PAY_TO` (or the list is empty) |
+| `invalid_amount` | the amount is 0 or negative |
+| `over_per_payment_limit` | above the per-payment cap |
+| `over_daily_usd_limit` | today's USDC total would pass `X402_MAX_USD_PER_DAY` |
+| `over_daily_recipient_usd_limit` | today's USDC to this recipient would pass `X402_MAX_USD_PER_RECIPIENT_PER_DAY` |
+| `over_daily_<asset>_limit` | today's total of a token asset would pass its daily cap |
+| `over_daily_recipient_preq_limit` | today's PREQ to this recipient would pass its cap |
+| `<asset>_limit_not_configured` | a token asset is allowed but one of its two caps is not set |
+| `over_daily_count_limit` | `X402_MAX_PAYMENTS_PER_DAY` reached |
+| `lock_requirement_not_met` | the seller lock you require (see below) is not there |
+| `attestation_missing` | `X402_ATTESTATION_REQUIRED=on` and no attestation was attached |
+| `attestation_invalid` | the attestation cannot be read or its time window is wrong |
+| `attestation_signer_not_trusted` | signed by a key that is not in `X402_ATTESTATION_SIGNERS` |
+| `attestation_subject_mismatch` | the attestation is about another recipient |
+| `attestation_expired` | the attestation has expired |
+| `attestation_bad_signature` | the attestation signature does not verify |
+| `attestation_block` | a trusted signer says `BLOCK` for this recipient |
+| `quote_not_found_or_expired` | the `quoteId` is unknown or too old |
+| `requirements_changed_since_quote` | amount, asset or recipient changed since `x402_quote` |
+| `no_wallet` | no Solana key file (`X402_KEYPAIR_PATH`) |
+| `evm_key_missing` | Base option chosen but no `X402_EVM_KEY_PATH` |
+| `confirmation_required` | a human must confirm and this client cannot ask (result `confirmation_required`) |
+| `declined_by_user` | the human declined (result `declined_by_user`) |
+| `paused_after_refusals` | `X402_PAUSE_AFTER_REFUSALS` reached; every `x402_fetch` is refused until restart |
+| `mpp_payment_not_supported` | the 402 uses MPP; it is read and checked, never paid |
+| `mpp_challenge_missing`, `mpp_challenge_invalid_expires`, `mpp_challenge_expired`, `mpp_method_not_supported`, `mpp_invalid_request`, `mpp_invalid_currency`, `mpp_invalid_recipient`, `mpp_decimals_mismatch`, `mpp_splits_not_supported`, `mpp_confidential_not_supported` | why an MPP challenge would not pass even if MPP were paid |
+
+Some reasons come with another result:
+
+| Code | Result | Meaning |
+|---|---|---|
+| `network_error_after_signing` | `unknown` | the request failed after a payment was signed; it may have settled, so check the seller or the chain before paying for the same request again |
+
 ## Base (EVM) per-request payments (off by default)
 
 Per-request x402 payments can also use USDC on Base, next to Solana. **Off by default**: with none of the settings below, the server pays on Solana only, exactly as before. Agent402 Bond (v1 and v2) stays on Solana.
