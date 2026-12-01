@@ -1,9 +1,12 @@
-// Build the npm packages into out/npm/<package> with tsc. Does not publish (the release workflow or a human does).
+// Build the npm packages into out/npm/<package> with tsc (pay-mcp is then bundled with esbuild — bundlePayMcp below). Does not publish (the release workflow or a human does).
 // Usage: npx tsx scripts/prepare-npm.ts   then, in each folder: npm pack --dry-run
 // Seven packages (pay-mcp-evm is the Base add-on, built by makeEvmAddon): @agent402-dev/check-engine, check-mcp (depends on the engine), pay-server, pay-mcp, bond-client, bond-seller-mcp (depends on pay-server). Each README is packages/<p>/README.md as is (same file on GitHub and npm).
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { builtinModules } from 'node:module';
 import { join, resolve } from 'node:path';
+import { build } from 'esbuild';
+import { packageRootsFromInputs, readBundledPackage, renderNotices } from './lib/third-party-notices.js';
 
 const root = resolve('out/npm');
 // Each package's version comes from packages/<dir>/package.json
@@ -161,6 +164,64 @@ make('pay-mcp', {
   peerDependencies: { '@agent402-dev/pay-mcp-evm': versionOf('pay-mcp') },
   peerDependenciesMeta: { '@agent402-dev/pay-mcp-evm': { optional: true } },
 }, ['bond-client']);
+
+// pay-mcp's npm dist is one esbuild bundle (queue 315, approval 105): a new user's `npx -y @agent402-dev/pay-mcp` then
+// installs one package instead of about 100, so an MCP client's ~60 s initialize window is met on Windows with an empty
+// npm cache (measured 143-158 s before, 7.9-9.4 s bundled: reports/bundle-experiment.json). The source code is the same;
+// only how it is packed changes. Every tsc output file stays an entry (same dist/<name>.js paths and .d.ts types, so the
+// './*' exports keep working); shared code goes into chunk files. viem and @x402/evm stay external = the add-on
+// @agent402-dev/pay-mcp-evm, and server.js must not import them statically (the Base wallet stays a lazy chunk).
+// Licence texts of the bundled packages ship in THIRD_PARTY_NOTICES (+ esbuild legal comments at the end of each file).
+const EXTERNAL_OK = new Set<string>([...EVM_ADDON_DEPS, 'bufferutil', 'utf-8-validate']);
+const externalOk = (path: string) => path.startsWith('node:') || builtinModules.includes(path) ||
+  [...EXTERNAL_OK].some((e) => path === e || path.startsWith(`${e}/`));
+async function bundlePayMcp() {
+  const out = join(root, 'pay-mcp');
+  const dist = join(out, 'dist');
+  const tscOut = join(out, 'dist-tsc');
+  if (existsSync(tscOut)) rmSync(tscOut, { recursive: true, force: true });
+  renameSync(dist, tscOut);
+  const entries = readdirSync(tscOut).filter((f) => f.endsWith('.js')).sort();
+  const res = await build({
+    entryPoints: entries.map((f) => join(tscOut, f)),
+    absWorkingDir: resolve('.'),
+    bundle: true, splitting: true, format: 'esm', platform: 'node', target: 'node20',
+    outdir: dist, chunkNames: 'chunk-[hash]', metafile: true, logLevel: 'error', legalComments: 'eof',
+    external: [...EXTERNAL_OK].flatMap((e) => [e, `${e}/*`]),
+    // some bundled CommonJS code calls require(); ESM has none, so give each output file one
+    banner: { js: "import { createRequire as __agent402Require } from 'node:module'; const require = __agent402Require(import.meta.url);" },
+  });
+  const outputs = res.metafile.outputs;
+  const outName = (f: string) => f.replace(/\\/g, '/').split('/').pop()!;
+  for (const f of entries) if (!existsSync(join(dist, f))) throw new Error(`pay-mcp bundle: entry dist/${f} missing`);
+  for (const [file, o] of Object.entries(outputs)) {
+    for (const i of o.imports) if (i.external && !externalOk(i.path)) throw new Error(`pay-mcp bundle: ${outName(file)} imports ${i.path}, which is not bundled`);
+  }
+  // server.js's static graph (entry + static chunks) must not reach viem / @x402/evm
+  const byName = new Map(Object.entries(outputs).map(([f, o]) => [outName(f), o]));
+  const seen = new Set<string>(); const stack = ['server.js'];
+  while (stack.length) {
+    const n = stack.pop()!; if (seen.has(n)) continue; seen.add(n);
+    for (const i of byName.get(n)?.imports ?? []) {
+      if (i.kind !== 'import-statement') continue;
+      if (i.external) { if ((EVM_ADDON_DEPS as readonly string[]).some((e) => i.path === e || i.path.startsWith(`${e}/`))) throw new Error(`pay-mcp bundle: server.js statically reaches ${i.path}`); continue; }
+      stack.push(outName(i.path));
+    }
+  }
+  // types stay as tsc wrote them
+  for (const f of readdirSync(tscOut)) if (f.endsWith('.d.ts')) cpSync(join(tscOut, f), join(dist, f));
+  rmSync(tscOut, { recursive: true, force: true });
+  const pkgPath = join(out, 'package.json');
+  const pkg = JSON.parse(readFileSync(pkgPath, 'utf8')) as Record<string, unknown> & { files: string[] };
+  // our own bond-client (copied into node_modules to compile) is not third-party
+  const roots = packageRootsFromInputs(Object.keys(res.metafile.inputs)).filter((r) => !r.includes('node_modules/@agent402-dev/'));
+  writeFileSync(join(out, 'THIRD_PARTY_NOTICES'), renderNotices(String(pkg.name), String(pkg.version), roots.map((r) => readBundledPackage(resolve(r)))));
+  delete pkg.dependencies; // everything is in dist; the Base add-on stays an optional peer
+  pkg.files = [...pkg.files, 'THIRD_PARTY_NOTICES'];
+  writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n');
+  console.log(`bundled: ${dist} (${Object.keys(outputs).length} files, ${roots.length} third-party packages in THIRD_PARTY_NOTICES)`);
+}
+await bundlePayMcp();
 
 // @agent402-dev/pay-mcp-evm: carries viem and @x402/evm for pay-mcp's Base path (loaded by pay-mcp's evm-load.ts). No code of its own
 // beyond a version marker; the Base signing code stays in pay-mcp (evm-wallet.ts). Same version as pay-mcp.
