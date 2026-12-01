@@ -164,7 +164,7 @@ For larger payments you can pay only sellers that have locked funds on-chain for
 ## Try it first (no wallet)
 With only `X402_ALLOWED_DOMAINS` set and no wallet, `bond_find_sellers`, `x402_quote` and `wallet_status` show live sellers, prices and your limits, and nothing can be paid. Steps: [Try it in one minute](https://github.com/agent402-dev/agent402-toolkit/blob/main/docs/getting-started.md#try-it-in-one-minute-no-wallet-nothing-paid).
 
-The first `npx` start downloads about 180 MB of dependencies and can take a minute or more; later starts take a few seconds. If your MCP client times out on the first start, run `npx -y @agent402-dev/pay-mcp help` once in a terminal (it only downloads the package and prints help), then restart the client.
+From 0.17.0 the npm package is one bundled build with no dependencies to install (about 4 MB); on Windows with an empty npm cache the first `npx` start answered the MCP client in about 8 seconds. Base payments need the add-on (see Base below), which downloads about 65 MB on its first start. If your MCP client still times out on the first start, run `npx -y @agent402-dev/pay-mcp help` once in a terminal (it only downloads the package and prints help), then restart the client.
 
 ## Create a payment wallet
 ```bash

@@ -22,7 +22,7 @@ claude mcp add a402-try \
 
 (Other MCP clients: command `npx`, args `["-y", "@agent402-dev/pay-mcp"]`, the same `env`.)
 
-**First start is slow.** The first `npx` run downloads the server and its dependencies (about 180 MB, mostly the Solana and Base libraries). On a slow connection this can take a minute or more, and some MCP clients give up on a server that does not answer in time. Later starts take a few seconds. If your client reports a timeout, run this once in a terminal, then restart the client. It only downloads the package and prints the help text:
+**First start.** The first `npx` run downloads the server: from pay-mcp 0.17.0 one package of about 4 MB (about 65 MB more if you add the Base add-on). On Windows with an empty npm cache it answered the MCP client in about 8 seconds. Some MCP clients give up on a server that does not answer in time; if yours reports a timeout, run this once in a terminal, then restart the client. It only downloads the package and prints the help text:
 
 ```bash
 npx -y @agent402-dev/pay-mcp help
