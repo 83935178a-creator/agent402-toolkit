@@ -1,7 +1,7 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.agent402-dev/a402-pay-mcp",
-  "description": "Pay x402 APIs (USDC, PREQ) and run Agent402 Bond deals from your own wallet. Refuses by default.",
+  "description": "Pay x402 APIs in USDC from your own wallet on Solana or Base, within limits you set.",
   "repository": {
     "url": "https://github.com/agent402-dev/agent402-toolkit",
     "source": "github",

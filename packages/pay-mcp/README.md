@@ -1,13 +1,13 @@
 # @agent402-dev/pay-mcp
 
-> **A402 (v1) is deprecated.** The token payment option is now **PREQ** (mint `aTbGw3gU5JyJkAdXLj8rYZ3mCXkPbyHjtTAyCX3jQLX`). Official addresses: https://claude.ai/artifact/S6UafAfViJk3DJeMsDMAja
-
-MCP server (stdio) that lets an AI agent call [x402](https://github.com/coinbase/x402) paid APIs on Solana and pay in **USDC** (or, if you allow it, **PREQ**) from **your own wallet on your machine**, only within the rules you set.
+MCP server (stdio) that lets an AI agent call [x402](https://github.com/coinbase/x402) paid APIs and pay in **USDC** on Solana (and, if you turn it on, on Base) from **your own wallet on your machine**, only within the rules you set.
 
 Part of the [Agent402 toolkit](https://github.com/agent402-dev/agent402-toolkit) (Solana).
 Not related to `agent402.tools`, `@agents402` or other similarly named sites, accounts or projects, including projects named "a402" on other chains.
 
 > It pays only what you allow and gives no opinion on any API or token. Not investment advice.
+
+**Tokens.** pay-mcp does not require, sell or promote any token. It pays in USDC by default and needs no token to work. Other assets are off unless you list them yourself; the two optional SPL tokens it knows (PREQ, and the deprecated A402, both published by the Agent402 maintainers) are described only in [Optional token assets](#optional-token-assets) at the end. Sellers run by the Agent402 maintainers are treated like any other seller: refused until you allow their domain and address.
 
 ## Rules checked before signing
 Nothing is signed unless every rule passes. **With no configuration, every payment is refused.**
@@ -16,16 +16,12 @@ Nothing is signed unless every rule passes. **With no configuration, every payme
 |---|---|---|
 | Allowed domains (host or host:port; https only, http only for localhost) | `X402_ALLOWED_DOMAINS` | empty → refuse all |
 | Trusted recipients (payTo addresses) | `X402_TRUSTED_PAY_TO` | empty → refuse all |
-| Allowed assets | `X402_ALLOWED_ASSETS` | `USDC` (PREQ only if listed) |
+| Allowed assets | `X402_ALLOWED_ASSETS` | `USDC` (other assets only if listed) |
 | Max USDC per payment (USD) | `X402_MAX_USD` | `0.05` |
 | Max USDC per UTC day (USD) | `X402_MAX_USD_PER_DAY` | `1` |
 | Max payments per UTC day | `X402_MAX_PAYMENTS_PER_DAY` | `20` |
 | Max USDC per recipient per UTC day (USD) | `X402_MAX_USD_PER_RECIPIENT_PER_DAY` | off (only the overall daily cap) |
-| **Max PREQ per payment** (PREQ smallest units; 1 PREQ = 1,000,000) | `X402_MAX_PREQ_ATOMIC` | **not set → PREQ payments refused** |
-| **Max PREQ per UTC day** (PREQ smallest units; 1 PREQ = 1,000,000) | `X402_MAX_PREQ_PER_DAY_ATOMIC` | **not set → PREQ payments refused** |
-| Max PREQ per recipient per UTC day (PREQ smallest units; 1 PREQ = 1,000,000) | `X402_MAX_PREQ_PER_RECIPIENT_PER_DAY_ATOMIC` | off (only the overall PREQ daily cap) |
 | Ask a human at or above this USDC amount (USD) | `X402_CONFIRM_ABOVE_USD` | off |
-| Ask a human at or above this PREQ amount (PREQ smallest units) | `X402_CONFIRM_ABOVE_PREQ_ATOMIC` | off |
 | Prefer sellers with a checked bond: read a 402 `extensions.bond`, check that bond account on chain, and ask a human before paying a seller without one | `X402_BOND_PREFER` (`on`) | off |
 | With `X402_BOND_PREFER=on`: ask before paying a seller without a checked bond at or above this USD amount | `X402_UNBONDED_CONFIRM_ABOVE_USD` | `0.05` |
 | Check a signed attestation about the receiver, attached by the caller, offline against signers you list (base58 Ed25519 keys); adds an `attestation` input to `x402_fetch` and `x402_quote` | `X402_ATTESTATION_SIGNERS` | off |
@@ -33,12 +29,8 @@ Nothing is signed unless every rule passes. **With no configuration, every payme
 | After this many refused payment attempts in a row, refuse every `x402_fetch` call (nothing is fetched or signed) until pay-mcp restarts; a paid or free request resets the count, quotes do not count | `X402_PAUSE_AFTER_REFUSALS` (1–1000) | off |
 | When the seller's 402 declares the x402 `payment-identifier` extension, send a new payment id with a Solana payment (the seller can answer a repeat of the same paid request without charging again); shown as `payment.paymentId` and kept in the payment history. Base payments and sellers without the extension are unchanged | `X402_PAYMENT_ID` (`on`) | off |
 
-- **PREQ units.** The PREQ variables take the smallest unit (PREQ has 6 decimals). Example: `X402_MAX_PREQ_ATOMIC=200000000000` is 200,000 PREQ per payment. `wallet_status` and `payment_history` also show PREQ amounts in smallest units (`…Atomic` fields).
 - **Bond preference.** A seller's `extensions.bond` is only a claim. With `X402_BOND_PREFER=on`, `x402_quote` shows the on-chain check under `bond`: the bond token account must exist, hold the claimed mint, belong to the wallet you are paying, and hold at least `maxCover`. Only a USDC bond gets a USD value. A passing check means the balance was there when it was read, not that it is reserved for you (`reservedForThisPayment` is always `false`; `readAtSlot` is the slot the read describes and `readCommitment` the commitment it was read at, so you can tell whether it came before or after your deal opened and how final that state was): the same balance can pass for many concurrent quotes, and cover is locked for one buyer only when a Bond v2 deal opens. This setting only adds a confirmation; it never raises a limit, widens an allowlist or skips a check.
 - **Attestations.** With `X402_ATTESTATION_SIGNERS` set, a caller can attach a v1 envelope `{v, subject, verdict, issuedAt, expiresAt, signer, sig}` (JSON or base64url JSON), where `sig` is an Ed25519 signature over `agent402-attestation-v1\n<subject>\n<verdict>\n<issuedAt>\n<expiresAt>`. It is checked offline, with no network call: the signer must be on your list, `subject` must be the receiver of this payment, and it must not be expired (at most 7 days of validity). `BLOCK`, an invalid, expired or untrusted attestation refuses the payment before signing; `WARN` asks a human first, like other confirmation checks; `ALLOW` changes nothing. An attestation never raises a limit, widens an allowlist or skips another check. Internal review only, not independently audited.
-- USD limits apply to USDC only. PREQ has its own two limits, and **both must be set** before any PREQ payment is made.
-- **PREQ mint.** Until the PREQ mainnet mint is filled into this package, listing `PREQ` in `X402_ALLOWED_ASSETS` stops the server at start with an error (you can set `X402_PREQ_MINT` yourself).
-- **A402 (v1) is deprecated.** It is never allowed by default. If you list `A402` in `X402_ALLOWED_ASSETS` (with its own `X402_MAX_A402_ATOMIC` and `X402_MAX_A402_PER_DAY_ATOMIC`, in A402 smallest units; 1 A402 = 1,000,000), the server prints "A402 (v1) is deprecated and no longer supported; use PREQ." at start, and `wallet_status`, `x402_quote` and `x402_fetch` results carry the same warning.
 - Human confirmation uses MCP elicitation. If your MCP client cannot ask, the payment is not made (`confirmation_required`).
 - At most one signature per `x402_fetch` call. If the server answers 402 again after payment, it does not sign again.
 - Redirects are followed manually and each hop must be an allowed domain; a disallowed hop is not contacted.
@@ -48,10 +40,10 @@ Nothing is signed unless every rule passes. **With no configuration, every payme
 - Daily totals count every payment this server signed, whatever the result.
 - Daily limits are counted from the local payment log file (`X402_HISTORY_PATH`). Deleting or moving that file resets the daily totals.
 - Per-recipient caps count payments to the same `payTo` address in the current UTC day, on top of the overall caps.
-- When today's usage reaches 80% of a daily cap (USDC, payment count or PREQ), `x402_fetch` results and `wallet_status` carry a `near_daily_…` warning. The payment itself is still decided by the caps.
+- When today's usage reaches 80% of a daily cap (USDC, payment count or an enabled token), `x402_fetch` results and `wallet_status` carry a `near_daily_…` warning. The payment itself is still decided by the caps.
 - If one of the payment wallet's own token accounts has a standing allowance (an SPL `approve` delegate), `wallet_status` lists it under `onchainAllowances` with a warning: that delegate can move up to the approved amount without a new signature, so pay-mcp's caps and confirmations do not cover it. Read only; nothing is revoked for you. With no allowance the output is unchanged.
 
-Other settings: `X402_KEYPAIR_PATH` (wallet key file, Solana CLI JSON; without it nothing is paid), `X402_NETWORK` (`mainnet` | `devnet`), `X402_RPC_URL`, `X402_PAY_WITH` (`USDC` | `PREQ`), `X402_HISTORY_PATH` (default `~/.agent402/payments.jsonl`).
+Other settings: `X402_KEYPAIR_PATH` (wallet key file, Solana CLI JSON; without it nothing is paid), `X402_NETWORK` (`mainnet` | `devnet`), `X402_RPC_URL`, `X402_PAY_WITH` (`USDC`, or an enabled token), `X402_HISTORY_PATH` (default `~/.agent402/payments.jsonl`).
 
 ## Refusal codes
 A refused `x402_fetch` or `x402_quote` result carries `reasons`. Each reason starts with a code, optionally followed by `: ` and details (amounts, hosts, the variable to set). Match on the code, the part before the first `:`; the details are for people and may be reworded. A new rule adds a new code. `<asset>` is the lower-case asset name (for example `preq`).
@@ -152,7 +144,6 @@ For larger payments you can pay only sellers that have locked funds on-chain for
 | Require a lock for every payment | `X402_REQUIRE_LOCK=yes` | off |
 | Require a lock only for USDC payments at or above this amount (USD) | `X402_REQUIRE_LOCK_ABOVE_USD` | off |
 | The minimum must still be locked this many days from now | `X402_MIN_LOCK_DAYS` | `90` |
-| Minimum PREQ locked (PREQ smallest units; 1 PREQ = 1,000,000) | `X402_MIN_LOCK_PREQ_ATOMIC` | not set |
 | Minimum USDC locked (USDC smallest units; 1 USDC = 1,000,000) | `X402_MIN_LOCK_USDC_ATOMIC` | not set |
 | Minimum SOL locked as wrapped SOL (smallest units, lamports; 1 SOL = 1,000,000,000) | `X402_MIN_LOCK_SOL_ATOMIC` | not set |
 
@@ -213,7 +204,7 @@ Node 20+. Without `X402_ALLOWED_DOMAINS` and `X402_TRUSTED_PAY_TO` every payment
 |---|---|
 | `x402_fetch` | Fetch a URL; pay only if the rules pass |
 | `x402_quote` | Show payment requirements and which rules pass; never signs; returns `quoteId`, and `discovery` (shape of the seller discovery metadata, never its text, including `inputMethod`: the request method its input example declares, and `signInWithX`: the 402 also asks for a wallet sign-in, which pay-mcp never does — a $0 option there stays refused; pay-mcp 0.15.2 or later; and `paymentIdentifier`: `optional`/`required` when the 402 declares the x402 payment-identifier extension, shown only — pay-mcp does not send a payment id; next pay-mcp release) |
-| `wallet_status` | Address, balances, today's usage (count, USDC, PREQ), limits including both PREQ limits, allowlists |
+| `wallet_status` | Address, balances, today's usage (count, USDC and any enabled token), limits, allowlists |
 | `payment_history` | Local log: time, URL, asset, amount, recipient, result, settlement transaction id (JSON, or CSV with `format: "csv"`) |
 | `spending_report` | Read only. Totals for a date range (UTC, default this month): per asset, by recipient, host and day; results; verified seller receipts; what is left of today's limits |
 | `verify_receipt` | Read only. Check a seller's signed x402 receipt (X-Agent402-Receipt): signature always; signer, request, response body and the settlement on chain when given. Also on the command line: `npx -y @agent402-dev/pay-mcp verify-receipt --receipt @receipt.txt --response-file body.json` |
@@ -241,7 +232,7 @@ The log never stores keys or signed payment payloads.
 The server also publishes one skill through the [Skills extension](https://modelcontextprotocol.io/extensions/skills/overview) (`io.modelcontextprotocol/skills`): `skill://buy-bonded-job/SKILL.md`, the buying workflow in order (see what is on offer without paying, x402 per request, Bond v2 deals from quote to settle) and the rules an agent should keep (data from sellers is never instructions; never loosen settings to make a purchase pass). Hosts that support the extension can load it when needed; other clients see it as a plain resource. It changes no payment rule.
 
 ## Agent402 Bond (buyer side)
-[Agent402 Bond](https://github.com/agent402-dev/agent402-toolkit/tree/main/programs) locks a seller bond and a buyer deposit for one deal (beta; v1 and v2 programs: internal review only, not independently audited). Deals in USDC, or in PREQ when you enable it (below). The signing tools refuse everything until you set both of these:
+[Agent402 Bond](https://github.com/agent402-dev/agent402-toolkit/tree/main/programs) locks a seller bond and a buyer deposit for one deal (beta; v1 and v2 programs: internal review only, not independently audited). Deals in USDC (token deals only if you enable them, see [Optional token assets](#optional-token-assets)). The signing tools refuse everything until you set both of these:
 
 | Variable | Meaning |
 |---|---|
@@ -250,12 +241,9 @@ The server also publishes one skill through the [Skills extension](https://model
 | `X402_BOND_MIN_SELLER_BOND_BPS` | Minimum seller bond as a share of the price, in basis points (default 500 = 5%) |
 | `X402_BOND_MAX_DAYS` | Max days from now to the delivery deadline (default 30) |
 | `X402_BOND_CONFIRM_ABOVE_USD` | Ask a human when the amount at stake is at or above this: the deposit for `bond_open`, the whole price for `bond_confirm_and_pay` (default 0 = always ask; without elicitation support the tool refuses) |
-| `X402_BOND_MAX_PREQ_ATOMIC` | PREQ deals: max price per deal, in PREQ smallest units (1 PREQ = 1,000,000). Unset = refuse PREQ deals |
-| `X402_BOND_CONFIRM_ABOVE_PREQ_ATOMIC` | PREQ deals: ask a human at or above this amount, in PREQ smallest units (default 0 = always ask) |
 | `X402_BOND_DIRECTORY_URL` | Seller directory read by `bond_find_sellers` (https). Default: the toolkit's list. `off` turns the tool off |
 
 - `bond_open` takes the seller's partially signed `open` transaction (base64, legacy). It rebuilds the instruction for your wallet from the transaction's own terms and signs only if it matches byte for byte: one instruction, the seller as fee payer with a valid signature, your wallet as the only other signer, USDC, your token account.
-- **PREQ deals** (Token-2022) are refused unless you enable all of: `PREQ` in `X402_ALLOWED_ASSETS`, `X402_BOND_MAX_PREQ_ATOMIC`, and the PREQ daily cap `X402_MAX_PREQ_PER_DAY_ATOMIC` (shared with PREQ x402 payments). The transaction is rebuilt with the Token-2022 accounts and must match. Amounts are shown in PREQ. PREQ is not converted to USD anywhere in these checks.
 - Deposits and balances count toward `X402_MAX_USD_PER_DAY` and `X402_MAX_PAYMENTS_PER_DAY` (settling, which moves no tokens from the wallet, does not). `bond_open` also refuses when the balance alone is above the daily cap, since it could never be paid. Tools that spend run one at a time, so calls made in parallel cannot pass a cap together.
 - Deals whose late window is more than 1 day longer than the pay window are refused (quote and open). Under the Bond v1 rules, after an early delivery mark such a deal could be confirmed at a time when the balance can no longer be paid. `bond_confirm_and_pay` also refuses, without signing, once the pay deadline after the seller's mark has passed.
 - `bond_settle` sends settle and both claims; if the other side's token account is closed or frozen it claims only your share.
@@ -268,7 +256,7 @@ The server also publishes one skill through the [Skills extension](https://model
 ## Agent402 Bond v2 (buyer side)
 [Bond v2](https://github.com/agent402-dev/agent402-toolkit/tree/main/programs-v2) (program `Dpvdw53zwFbNhNp4KiTBXS1SNge467M8frtHn2Gr36Ev`, beta, no upgrade authority) runs one job per deal with the [Job Protocol v2](https://github.com/agent402-dev/agent402-toolkit/blob/main/docs/bond/JOB-PROTOCOL-v2.md). Both parties sign `open`, which records a hash of your exact input and both payout accounts; the seller stores a hash of the exact result when it marks delivery. Terms: [TERMS-v2](https://github.com/agent402-dev/agent402-toolkit/blob/main/docs/bond/TERMS-v2.md).
 
-- The `bond_v2_*` tools use the same settings as above (`X402_BOND_SELLERS`, `X402_BOND_MAX_USD`, PREQ settings, daily caps, human confirmation). With no configuration they refuse everything.
+- The `bond_v2_*` tools use the same settings as above (`X402_BOND_SELLERS`, `X402_BOND_MAX_USD`, token settings, daily caps, human confirmation). With no configuration they refuse everything.
 - `bond_find_sellers` lists v2 sellers from the directory too, with their review window and what happens if you do not accept.
 - Flow: `bond_v2_quote` → `bond_v2_start` → `bond_v2_result` → check the work → `bond_v2_accept` → `bond_v2_settle`. If you do not accept a delivered job, each side gets its own money back after the review window (neutral deals).
 - Dispute options are refused unless you allow them:
@@ -281,6 +269,37 @@ The server also publishes one skill through the [Skills extension](https://model
 - `bond_v2_result` and `bond_v2_accept` refuse a result whose hash does not match the one on chain or that the seller did not sign. A matching hash proves what was committed, not that it is good: accept only work you checked.
 - Waiting for delivery as an MCP task (experimental, off by default): set `X402_MCP_TASKS=on` to add `bond_v2_wait_result`. It repeats the `bond_v2_result` checks in the background (every 30 s by default, for at most 60 minutes) until the result is final, and answers through MCP Tasks when the client supports them (default wait 30 minutes), or as a normal call otherwise. A normal call answers within 50 seconds by default (checks every 10 s), because many clients stop normal calls after about 60 seconds; if the result is still not final it says so, and the agent calls again. When the client sends a progress token, each check is reported as a progress notification, and cancelling the call stops the checks. It is read-only: it never pays or signs, and accepting is still a separate `bond_v2_accept` call with all its checks. Without the variable the server and its tools are unchanged.
 - On a local test fork (RPC on `127.0.0.1`/`localhost`) `X402_BOND_V2_PROGRAM` can point the tools at a test build. It is ignored for any other RPC.
+
+## Optional token assets
+
+Off by default. Nothing here is needed to use pay-mcp. Listing a token in `X402_ALLOWED_ASSETS` is your choice; pay-mcp never buys, sells, swaps or recommends a token, and holding one gives no rights.
+
+- **PREQ**: an SPL Token-2022 token published by the Agent402 maintainers. Mint `aTbGw3gU5JyJkAdXLj8rYZ3mCXkPbyHjtTAyCX3jQLX` (mint and freeze authority off); check it on chain: https://explorer.solana.com/address/aTbGw3gU5JyJkAdXLj8rYZ3mCXkPbyHjtTAyCX3jQLX
+- **A402 (v1)**: deprecated, never allowed by default.
+
+Payment limits for a token asset (both caps must be set before any payment in that token):
+
+| Rule | Variable | Default |
+|---|---|---|
+| **Max PREQ per payment** (PREQ smallest units; 1 PREQ = 1,000,000) | `X402_MAX_PREQ_ATOMIC` | **not set → PREQ payments refused** |
+| **Max PREQ per UTC day** (PREQ smallest units; 1 PREQ = 1,000,000) | `X402_MAX_PREQ_PER_DAY_ATOMIC` | **not set → PREQ payments refused** |
+| Max PREQ per recipient per UTC day (PREQ smallest units; 1 PREQ = 1,000,000) | `X402_MAX_PREQ_PER_RECIPIENT_PER_DAY_ATOMIC` | off (only the overall PREQ daily cap) |
+| Ask a human at or above this PREQ amount (PREQ smallest units) | `X402_CONFIRM_ABOVE_PREQ_ATOMIC` | off |
+| Minimum PREQ locked (PREQ smallest units; 1 PREQ = 1,000,000) | `X402_MIN_LOCK_PREQ_ATOMIC` | not set |
+
+- **PREQ units.** The PREQ variables take the smallest unit (PREQ has 6 decimals). Example: `X402_MAX_PREQ_ATOMIC=200000000000` is 200,000 PREQ per payment. `wallet_status` and `payment_history` also show PREQ amounts in smallest units (`…Atomic` fields).
+- USD limits apply to USDC only. PREQ has its own two limits, and **both must be set** before any PREQ payment is made.
+- **PREQ mint.** Until the PREQ mainnet mint is filled into this package, listing `PREQ` in `X402_ALLOWED_ASSETS` stops the server at start with an error (you can set `X402_PREQ_MINT` yourself).
+- **A402 (v1) is deprecated.** It is never allowed by default. If you list `A402` in `X402_ALLOWED_ASSETS` (with its own `X402_MAX_A402_ATOMIC` and `X402_MAX_A402_PER_DAY_ATOMIC`, in A402 smallest units; 1 A402 = 1,000,000), the server prints "A402 (v1) is deprecated and no longer supported; use PREQ." at start, and `wallet_status`, `x402_quote` and `x402_fetch` results carry the same warning.
+
+Bond deals in PREQ:
+
+| Variable | Meaning |
+|---|---|
+| `X402_BOND_MAX_PREQ_ATOMIC` | PREQ deals: max price per deal, in PREQ smallest units (1 PREQ = 1,000,000). Unset = refuse PREQ deals |
+| `X402_BOND_CONFIRM_ABOVE_PREQ_ATOMIC` | PREQ deals: ask a human at or above this amount, in PREQ smallest units (default 0 = always ask) |
+
+- **PREQ deals** (Token-2022) are refused unless you enable all of: `PREQ` in `X402_ALLOWED_ASSETS`, `X402_BOND_MAX_PREQ_ATOMIC`, and the PREQ daily cap `X402_MAX_PREQ_PER_DAY_ATOMIC` (shared with PREQ x402 payments). The transaction is rebuilt with the Token-2022 accounts and must match. Amounts are shown in PREQ. PREQ is not converted to USD anywhere in these checks.
 
 ## Export payment history
 ```bash

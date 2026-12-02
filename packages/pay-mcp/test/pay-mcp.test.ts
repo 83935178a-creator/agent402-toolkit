@@ -193,10 +193,16 @@ describe('PREQ limits (per payment and daily total; PREQ rejected if not set)', 
 
 describe('README', () => {
   const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
-  it('states the two PREQ limits and "rejected if unset", allowlists reject by default, one line at the top on A402 (v1) deprecation', () => {
+  it('states the two PREQ limits and "rejected if unset" in the optional token section, allowlists reject by default, token-neutral top (GitHub MCP Registry review)', () => {
     expect(readme).toMatch(/X402_MAX_PREQ_ATOMIC` \| \*\*not set → PREQ payments refused/);
     expect(readme).toMatch(/X402_MAX_PREQ_PER_DAY_ATOMIC` \| \*\*not set → PREQ payments refused/);
-    expect(readme.split('\n').slice(0, 4).join('\n')).toContain('A402 (v1) is deprecated.');
+    const top = readme.split('## Rules checked before signing')[0];
+    expect(top).toContain('pay-mcp does not require, sell or promote any token');
+    expect(top).not.toMatch(/PREQ.*mint|aTbGw3gU/);
+    expect(readme).not.toContain('claude.ai/artifact');
+    const opt = readme.split('## Optional token assets')[1] ?? '';
+    expect(opt).toContain('A402 (v1) is deprecated.');
+    expect(opt).toContain('https://explorer.solana.com/address/aTbGw3gU5JyJkAdXLj8rYZ3mCXkPbyHjtTAyCX3jQLX');
     expect(readme).toMatch(/With no configuration, every payment is refused/);
     expect(readme).toMatch(/does not operate a facilitator/);
   });
