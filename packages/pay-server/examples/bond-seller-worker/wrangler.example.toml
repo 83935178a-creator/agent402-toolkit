@@ -35,6 +35,8 @@ DESCRIPTION = "Counts the words in a text"
 # Optional: also sell the same work per request over x402 at POST /x402/job (USDC, no bond, paid to the seller wallet,
 # which must already have a USDC token account). Not settled if your work throws.
 # X402_PRICE_USD = "0.05"
+# Optional, with X402_PRICE_USD: "on" adds one plain sentence (price, USDC, networks) to the unpaid 402 body, for clients that cannot pay and only show the error text.
+# X402_PLAIN_PRICE = "on"
 # Optional, with X402_PRICE_USD: also take USDC on Base at the same route (off unless X402_BASE_PAY_TO is set; see README.md).
 # X402_BASE_PAY_TO = "0xYOUR_BASE_ADDRESS"                     # public address only; no key
 # X402_BASE_FACILITATOR_URL = "https://your-facilitator.example" # one whose /supported lists exact on eip155:8453

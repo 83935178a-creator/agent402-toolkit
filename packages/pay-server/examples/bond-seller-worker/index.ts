@@ -51,6 +51,8 @@ interface Env extends BaseEnv, PreqEnv {
   PUBLIC_ORIGIN?: string;
   /** Optional: price in USD to also sell the work per request over x402 at POST /x402/job (USDC to the seller wallet). Unset = off */
   X402_PRICE_USD?: string;
+  /** Optional, with X402_PRICE_USD: "on" adds a plain-language price sentence to the unpaid 402 body (plainPriceMessage). Any other value or unset = 402 unchanged */
+  X402_PLAIN_PRICE?: string;
   /** Optional secret: a separate key (Solana CLI JSON array, NOT the seller key) that signs x402 receipts. `wrangler secret put RECEIPT_KEY` */
   RECEIPT_KEY?: string;
   JOBS: DurableObjectNamespace<JobStoreDO>;
@@ -206,6 +208,7 @@ function paidRoute(env: Env) {
       priceUsd: Number(env.X402_PRICE_USD),
       description: env.DESCRIPTION,
       ...(X402_DISCOVERY ? { discovery: X402_DISCOVERY } : {}),
+      ...(env.X402_PLAIN_PRICE === 'on' ? { plainPriceMessage: true } : {}),
       check: checkInput,
       run: (input) => doWork(input, AbortSignal.timeout(35_000), env),
     }, () => ({
