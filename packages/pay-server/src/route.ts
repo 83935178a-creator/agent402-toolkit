@@ -9,7 +9,7 @@ import { rpcChain, type ChainReader } from './chain.js';
 import type { DiscoveryConfig } from './discovery.js';
 import type { BondExtensionConfig } from './bond-ext.js';
 import { decodePaymentRequiredHeader, decodePaymentSignatureHeader, encodePaymentRequiredHeader } from '@x402/core/http';
-import { BASE_MAINNET, createEvmPaymentGate, type BaseNetwork, type EvmChainReader, type EvmFacilitatorSpec, type EvmPaymentGate } from './evm.js';
+import { BASE_MAINNET, BASE_SEPOLIA, BASE_USDC, createEvmPaymentGate, type BaseNetwork, type EvmChainReader, type EvmFacilitatorSpec, type EvmPaymentGate } from './evm.js';
 
 /** Throw from `run` when a request cannot be done (answered 422; the payment is not settled). */
 export class RequestRefused extends Error {
@@ -36,6 +36,12 @@ export interface PaidRoute {
   bond?: BondExtensionConfig;
   /** Optional OpenAPI document, for serving at GET /openapi.json (origin = your public origin) */
   openapi?(origin: string): unknown;
+  /**
+   * Optional: add a plain-language `message` to the body of the unpaid 402 (price, USDC, networks), for clients that
+   * cannot pay and only show the error text. Off when unset: the 402 stays byte-for-byte the same.
+   * The PAYMENT-REQUIRED header, the price and every payment check are never changed.
+   */
+  plainPriceMessage?: boolean;
 }
 
 /** Key-value storage for the payment ledger (a Durable Object, a database row store, or a Map in tests). */
@@ -151,15 +157,45 @@ export function paidRouteHandler(route: PaidRoute, options: () => PaidRouteOptio
       }
     };
     const g = gatesFor();
-    if (!g.evm) return g.sol!.withPayment(work)(forward());
-    if (!g.sol) return g.evm.withPayment(work)(forward());
     const sig = req.headers.get('payment-signature');
+    const unpaid = (r: Response) => (!sig && route.plainPriceMessage ? withPlainPriceMessage(r, route.priceUsd) : r);
+    if (!g.evm) return unpaid(await g.sol!.withPayment(work)(forward()));
+    if (!g.sol) return unpaid(await g.evm.withPayment(work)(forward()));
     // A payment goes only to the gate of the network it chose (eip155:* → Base, anything else → Solana)
     if (sig) return (chosenNetwork(sig)?.startsWith('eip155:') ? g.evm.withPayment(work) : g.sol.withPayment(work))(forward());
     // No payment: both gates answer 402 without running the work; list both
     const [a, b] = await Promise.all([g.sol.withPayment(work)(forward()), g.evm.withPayment(work)(forward())]);
-    return merge402(a, b);
+    return unpaid(await merge402(a, b));
   };
+}
+
+const USDC_ADDRESSES = new Set([USDC_MAINNET.mint, ...Object.values(BASE_USDC).map((u) => u.address.toLowerCase())]);
+
+function networkName(n: string): string {
+  if (n === BASE_MAINNET) return 'Base';
+  if (n === BASE_SEPOLIA) return 'Base Sepolia (testnet)';
+  if (n === SOLANA_MAINNET) return 'Solana';
+  if (n.startsWith('solana:')) return `Solana (${n})`;
+  return n;
+}
+
+/** The sentence `plainPriceMessage` adds: price in USD, paid in USDC, and the networks listed in `accepts` (in their order) */
+export function plainPriceText(priceUsd: number, accepts: { network?: unknown; asset?: unknown }[]): string {
+  const nets = [...new Set(accepts.map((a) => (typeof a.network === 'string' ? networkName(a.network) : '')).filter(Boolean))];
+  const other = accepts.some((a) => typeof a.asset === 'string' && !USDC_ADDRESSES.has(a.asset) && !USDC_ADDRESSES.has(a.asset.toLowerCase()));
+  const where = nets.length ? ` on ${nets.length > 1 ? `${nets.slice(0, -1).join(', ')} or ${nets[nets.length - 1]}` : nets[0]}` : '';
+  return `Payment required: ${Number(priceUsd.toFixed(6))} USD per request, paid in USDC${where}${other ? ' (other assets are listed in accepts)' : ''}. ` +
+    'This endpoint uses x402 (HTTP 402); an x402-capable client or wallet can pay it. Nothing was charged.';
+}
+
+/** Adds `message` (plainPriceText) to an unpaid 402 body that has none. Any other response is returned unchanged; headers are kept */
+export async function withPlainPriceMessage(r: Response, priceUsd: number): Promise<Response> {
+  if (r.status !== 402 || !r.headers.get('payment-required')) return r;
+  const body = await r.clone().json().catch(() => null) as Record<string, unknown> | null;
+  if (!body || typeof body !== 'object' || Array.isArray(body) || 'message' in body || !Array.isArray(body.accepts)) return r;
+  const h = new Headers(r.headers);
+  h.delete('content-length');
+  return new Response(JSON.stringify({ ...body, message: plainPriceText(priceUsd, body.accepts as { network?: unknown; asset?: unknown }[]) }, null, 2), { status: 402, headers: h });
 }
 
 /** Network a PAYMENT-SIGNATURE chose (accepted.network), or null when it cannot be read */
