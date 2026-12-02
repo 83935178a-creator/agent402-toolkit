@@ -4,8 +4,6 @@
 
 **Open-source tools that make agent payments checkable:** spend limits before your agent signs, signed receipts after it pays, and on-chain bonds for jobs on Solana.
 
-> **A402 (v1) is deprecated.** The token payment option is now **PREQ** (mint `aTbGw3gU5JyJkAdXLj8rYZ3mCXkPbyHjtTAyCX3jQLX`). Official addresses: https://claude.ai/artifact/S6UafAfViJk3DJeMsDMAja
-
 Open-source tools for [x402](https://github.com/coinbase/x402) payments in USDC on Solana and Base, run on your own machine under rules you set: take payments for your API, and let your AI agent pay for APIs within limits and allowlists. Also: bonded jobs and factual token checks on Solana, and PREQ (a Token-2022 token) as an optional Solana payment.
 
 > Factual information from public on-chain data. Not investment advice.
@@ -80,6 +78,13 @@ npm test
 npm run typecheck
 ```
 Node 20+. Tests run offline (recorded public mainnet data and local fakes).
+
+## Optional token assets
+
+Off by default. Nothing here is needed to use the toolkit; USDC needs no token.
+
+- **PREQ**: an SPL Token-2022 token published by the Agent402 maintainers. Mint `aTbGw3gU5JyJkAdXLj8rYZ3mCXkPbyHjtTAyCX3jQLX` (mint and freeze authority off); check it on chain: https://explorer.solana.com/address/aTbGw3gU5JyJkAdXLj8rYZ3mCXkPbyHjtTAyCX3jQLX
+- **A402 (v1) is deprecated.** It is not part of any default.
 
 ## License
 [Apache License 2.0](LICENSE). See [NOTICE](NOTICE).

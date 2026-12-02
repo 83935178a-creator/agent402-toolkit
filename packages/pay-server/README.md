@@ -1,7 +1,5 @@
 # @agent402-dev/pay-server
 
-> **A402 (v1) is deprecated.** The token payment option is now **PREQ** (mint `aTbGw3gU5JyJkAdXLj8rYZ3mCXkPbyHjtTAyCX3jQLX`). Official addresses: https://claude.ai/artifact/S6UafAfViJk3DJeMsDMAja
-
 Server helpers for [x402](https://github.com/coinbase/x402) payments that accept **USDC on Solana and Base** and, optionally on Solana, **PREQ** (a Token-2022 token) through standard x402 facilitators. Base is off unless you turn it on ([below](#accept-usdc-on-base-optional)).
 
 Part of the [Agent402 toolkit](https://github.com/agent402-dev/agent402-toolkit) (Solana and Base).
@@ -314,6 +312,13 @@ const service = bondJobServiceV2({ seller, doJob: async (input) => '...' }); // 
 - It contacts only the facilitators you configure (`/supported`, `/verify`, `/settle`) and the RPC you pass to `rpcChain` (settlement checks, receiving token accounts, pool prices for the PREQ rate).
 - Replay protection keeps payment identifiers in the ledger you configure (in memory by default). It stores no other buyer data.
 - It writes nothing to the console except the A402 (v1) deprecation warning when you enable A402.
+
+## Optional token assets
+
+Off by default. Nothing here is needed to use pay-server; USDC needs no token.
+
+- **PREQ**: an SPL Token-2022 token published by the Agent402 maintainers. Mint `aTbGw3gU5JyJkAdXLj8rYZ3mCXkPbyHjtTAyCX3jQLX` (mint and freeze authority off); check it on chain: https://explorer.solana.com/address/aTbGw3gU5JyJkAdXLj8rYZ3mCXkPbyHjtTAyCX3jQLX
+- **A402 (v1) is deprecated.** It is not part of any default.
 
 ## License
 Apache-2.0. See [LICENSE](https://github.com/agent402-dev/agent402-toolkit/blob/main/LICENSE) and [NOTICE](https://github.com/agent402-dev/agent402-toolkit/blob/main/NOTICE).
