@@ -17,6 +17,30 @@ import { parseBondClaim, unbondedNeedsConfirm, verifyBondClaim, type BondCheck, 
 import type { Wallet } from './wallet.js';
 import { checkAttestation, type AttestationPolicy } from './attestation.js';
 
+/** Refusal code: the request failed before anything was signed (DNS, TLS, connection, oversized response headers) */
+export const REQUEST_FAILED = 'request_failed';
+const REQUEST_FAILED_HINTS: Record<string, string> = {
+  UND_ERR_HEADERS_OVERFLOW: 'seller response headers are larger than this HTTP client accepts',
+  UND_ERR_CONNECT_TIMEOUT: 'connecting to the seller timed out',
+  UND_ERR_SOCKET: 'the connection to the seller closed',
+  ENOTFOUND: 'seller host not found (DNS)',
+  ECONNREFUSED: 'the seller refused the connection',
+  ECONNRESET: 'the connection to the seller was reset',
+  ETIMEDOUT: 'the connection to the seller timed out',
+};
+/** Turns a fetch exception thrown before signing into a refusal reason with the underlying cause code */
+export function requestFailedReason(e: unknown): string {
+  const err = (e && typeof e === 'object' ? e : {}) as { name?: unknown; message?: unknown; code?: unknown; cause?: { code?: unknown; message?: unknown } | null };
+  const cause = err.cause && typeof err.cause === 'object' ? err.cause : null;
+  const code = typeof cause?.code === 'string' ? cause.code
+    : typeof err.code === 'string' ? err.code
+    : err.name === 'TimeoutError' || err.name === 'AbortError' ? err.name
+    : 'unknown';
+  const detail = REQUEST_FAILED_HINTS[code]
+    ?? String(typeof cause?.message === 'string' ? cause.message : typeof err.message === 'string' ? err.message : String(e)).replace(/\s+/g, ' ').slice(0, 160);
+  return `${REQUEST_FAILED}: ${code} (${detail}); nothing was signed or paid`;
+}
+
 export type ConfirmAnswer = 'accept' | 'decline' | 'unsupported';
 
 export interface AgentDeps {
@@ -164,7 +188,9 @@ export function createAgent(d: AgentDeps) {
 
   /** Receives a 402 and evaluates it with the policy (no signing) */
   async function assess(spec: RequestSpec): Promise<Assessment> {
-    const sent = await send(spec);
+    // A fetch that throws here happens before any signature: report it as a refusal with its cause, not a bare error
+    let sent: Awaited<ReturnType<typeof send>>;
+    try { sent = await send(spec); } catch (e) { return { kind: 'refused', refused: requestFailedReason(e) }; }
     if ('refused' in sent) return { kind: 'refused', refused: sent.refused };
     const { res, finalUrl } = sent;
     if (res.status !== 402) return { kind: 'not_required', res, finalUrl };
@@ -343,6 +369,8 @@ export function createAgent(d: AgentDeps) {
     }
     const o = await payAndFetch(spec);
     if (!pauseAt) return o;
+    // A request that failed before signing is not a refused payment attempt: it neither counts nor resets
+    if (o.result === 'refused' && o.reasons?.[0]?.startsWith(`${REQUEST_FAILED}:`)) return o;
     if (o.result === 'refused') {
       refusedInARow++;
       if (refusedInARow >= pauseAt) return { ...o, warnings: [...(o.warnings ?? []), `${PAUSED_AFTER_REFUSALS}: this was refused attempt ${refusedInARow} in a row; payments are now paused until pay-mcp restarts`] };

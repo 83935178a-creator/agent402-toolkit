@@ -55,6 +55,7 @@ A refused `x402_fetch` or `x402_quote` result carries `reasons`. Each reason sta
 | `domain_not_allowed` | the host is not in `X402_ALLOWED_DOMAINS` (or the list is empty) |
 | `redirect_to_disallowed_domain` | a redirect points to a host that is not allowed; it is not contacted |
 | `too_many_redirects` | more redirects than allowed |
+| `request_failed` | the request to the seller failed before anything was signed (DNS, TLS, connection, response headers too large); the detail names the cause code, for example `UND_ERR_HEADERS_OVERFLOW` |
 | `invalid_payment_required_header` | the 402's `PAYMENT-REQUIRED` header cannot be decoded |
 | `resource_on_disallowed_domain` | the 402's `resource.url` is on a host that is not allowed, or a relative one that does not stay on the answering host |
 | `resource_url_protocol_relative` | (detail of the above) `resource.url` starts with `//` |
