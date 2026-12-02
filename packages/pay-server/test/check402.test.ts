@@ -130,6 +130,18 @@ describe('check402Url (local seller)', () => {
     const fake = (async () => new Response(null, { status: 308, headers: { location: 'https://other.example/' } })) as unknown as typeof fetch;
     expect((await check402Url(URL0, {}, fake))[0].code).toBe('redirect');
   });
+  it('large 402 headers (queue 342): a note above 8 KB, a fix when Node fetch refuses the headers, other request errors still throw', async () => {
+    const many = Array.from({ length: 40 }, (_, i) => sol({ amount: String(1000 + i), extra: { feePayer: '2wKupLR9q6wXYppw8Gr2NvWxKBUqm4PPJKkQfoxHDBg4', note: 'x'.repeat(120) } }));
+    expect(encodePaymentRequiredHeader(pr({ accepts: many }) as never).length).toBeGreaterThan(8 * 1024);
+    expect(codes(answer(pr({ accepts: many })))).toContain('note:header_large');
+    expect(codes(answer(pr()))).not.toContain('note:header_large');
+    const overflow = (async () => { throw Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('Headers Overflow Error'), { code: 'UND_ERR_HEADERS_OVERFLOW' }) }); }) as unknown as typeof fetch;
+    const r = await check402UrlWithPrices(URL0, {}, overflow);
+    expect(r.findings.map((x) => `${x.level}:${x.code}`)).toEqual(['fix:headers_too_large']);
+    expect(r.usdcAmounts).toEqual([]);
+    const dns = (async () => { throw Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('getaddrinfo ENOTFOUND'), { code: 'ENOTFOUND' }) }); }) as unknown as typeof fetch;
+    await expect(check402Url(URL0, {}, dns)).rejects.toThrow('fetch failed');
+  });
   it('README check commands only use flags the CLI help lists (queue 184)', () => {
     const u = ['../packages/pay-server/README.md', '../README.md'].map((p) => new URL(p, import.meta.url)).find((x) => existsSync(x));
     const md = readFileSync(u!, 'utf8');

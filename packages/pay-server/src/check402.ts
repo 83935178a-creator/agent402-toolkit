@@ -22,6 +22,9 @@ const KNOWN_USDC: Record<string, { label: string; usdc: string }> = {
 };
 const OLD_NAMES: Record<string, string> = { solana: SOLANA_MAINNET, 'solana-devnet': SOLANA_DEVNET, base: 'eip155:8453', 'base-sepolia': 'eip155:84532' };
 const DESCRIPTION_MAX = 500;
+// Node.js fetch (undici) refuses a response whose headers together pass 16 KB (UND_ERR_HEADERS_OVERFLOW) before the 402 can be read
+const NODE_HEADERS_MAX = 16 * 1024;
+const HEADER_LARGE = 8 * 1024;
 const ICON_FORMATS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif']);
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -86,6 +89,7 @@ export function inspect402(a: Answer, requestUrl: string): Finding[] {
     return out;
   }
   out.push(f('ok', 'header', 'PAYMENT-REQUIRED header decodes.'));
+  if (header.length > HEADER_LARGE) out.push(f('note', 'header_large', `PAYMENT-REQUIRED header is ${header.length} bytes. Node.js fetch refuses responses whose headers add up to more than ${NODE_HEADERS_MAX} bytes (UND_ERR_HEADERS_OVERFLOW), so Node-based buyers can fail before they read the 402; fewer accepts options or a shorter description and extensions keep it small.`));
   if (pr.x402Version !== 2) out.push(f('fix', 'version', `x402Version is ${JSON.stringify(pr.x402Version ?? null)}; the header format is x402 v2.`));
   const accepts = Array.isArray(pr.accepts) ? (pr.accepts as unknown[]).filter(isObj) : [];
   if (!accepts.length) out.push(f('fix', 'accepts_empty', 'accepts is empty: there is nothing a buyer can pay.'));
@@ -180,13 +184,21 @@ export async function check402UrlWithPrices(url: string, o: CheckOptions = {}, f
   try { u = new URL(url); } catch { return none([f('fix', 'url', 'Not a valid URL.')]); }
   if (u.protocol !== 'https:' && !['127.0.0.1', 'localhost'].includes(u.hostname)) return none([f('fix', 'url_http', 'Use the public https URL.')]);
   const method = o.method ?? 'GET';
-  const res = await fetchImpl(url, {
-    method,
-    redirect: 'manual',
-    headers: method === 'POST' ? { 'content-type': 'application/json' } : {},
-    body: method === 'POST' ? (o.body ?? '{}') : undefined,
-    signal: AbortSignal.timeout(o.timeoutMs ?? 15_000),
-  });
+  let res: Response;
+  try {
+    res = await fetchImpl(url, {
+      method,
+      redirect: 'manual',
+      headers: method === 'POST' ? { 'content-type': 'application/json' } : {},
+      body: method === 'POST' ? (o.body ?? '{}') : undefined,
+      signal: AbortSignal.timeout(o.timeoutMs ?? 15_000),
+    });
+  } catch (e) {
+    // Oversized response headers are the seller's to fix: Node-based buyers hit the same error. Other request errors are thrown as before
+    const cause = (e as { cause?: { code?: unknown } } | null)?.cause;
+    if (cause && cause.code === 'UND_ERR_HEADERS_OVERFLOW') return none([f('fix', 'headers_too_large', `The response headers are larger than Node.js fetch accepts (${NODE_HEADERS_MAX} bytes in total, UND_ERR_HEADERS_OVERFLOW). Node-based buyers fail here before they can read the 402; make the PAYMENT-REQUIRED header and the other headers smaller.`)]);
+    throw e;
+  }
   if ([301, 302, 303, 307, 308].includes(res.status)) return none([f('fix', 'redirect', `Answered HTTP ${res.status} (redirect to ${res.headers.get('location') ?? '?'}). Buyers check the domain on each hop; list the final URL.`)]);
   const body = (await res.text().catch(() => '')).slice(0, 20_000);
   const a: Answer = { status: res.status, header: (n) => res.headers.get(n), body };
