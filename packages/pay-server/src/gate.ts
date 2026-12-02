@@ -13,7 +13,7 @@ import { tokenAmountFor, type DailyRate } from './pricing.js';
 import { RECEIPT_HEADER, SOURCE_HEADER, sha256Hex, signReceipt, sourceFromHeader, type ReceiptSigner } from './receipt.js';
 import { A402_DEPRECATION_WARNING, PREQ_DECIMALS, PREQ_MAINNET_MINT, PREQ_TOKEN_PROGRAM } from './preq.js';
 import {
-  buildRequirements, chooseFacilitator, facilitatorForFeePayer, memoryX402Ledger, paymentResponseHeader, settleVerified, verifyPaymentHeader,
+  buildRequirements, chooseFacilitator, facilitatorForFeePayer, memoryX402Ledger, paymentResponseHeader, settleVerified, verifyPaymentHeader, withTimeLimit,
   type Asset, type NamedFacilitator, type Offer, type ProcessDeps, type X402Config, type X402Ledger,
 } from './x402.js';
 import { discoveryProblems, type DiscoveryConfig } from './discovery.js';
@@ -87,6 +87,10 @@ export interface GateConfig {
   facilitatorCooldownMs?: number;
   /** Cache for the receiving token account check (default 10 min) */
   receivingCheckTtlMs?: number;
+  /** Time limit for the receiving token account check while quoting; past it the 402 goes out as when the check fails (default 4 s) */
+  receivingCheckTimeoutMs?: number;
+  /** Time limit for one facilitator's /supported answer; past it the next facilitator is tried (default 8 s) */
+  supportedTimeoutMs?: number;
   resource?: { description?: string; mimeType?: string; serviceName?: string };
   now?: () => number;
   /** Retry intervals for the on-chain recheck (default 1, 2, 4 s) */
@@ -163,7 +167,7 @@ export function createPaymentGate(c: GateConfig): PaymentGate {
     assets: f.assets,
   }));
   const cooldown = new Map<string, number>();
-  const cfgFor = (fs: NamedFacilitator[]): X402Config => ({ network: c.network, payTo: c.payTo, facilitators: fs, maxTimeoutSeconds: c.maxTimeoutSeconds ?? 60 });
+  const cfgFor = (fs: NamedFacilitator[]): X402Config => ({ network: c.network, payTo: c.payTo, facilitators: fs, maxTimeoutSeconds: c.maxTimeoutSeconds ?? 60, ...(c.supportedTimeoutMs !== undefined ? { supportedTimeoutMs: c.supportedTimeoutMs } : {}) });
   const allCfg = cfgFor(named);
 
   // ---- Receiving token account check (cached) ----
@@ -190,7 +194,8 @@ export function createPaymentGate(c: GateConfig): PaymentGate {
     const fac = named.find((f) => f.name === chosen.facilitator.name)!;
     const notOffered: { asset: AssetSymbol; reason: string }[] = [];
     let recv: ReceivingAccount[] = [];
-    try { recv = await checkReceivingAccounts(); } catch { /* check failed → continue without blocking (there is a separate on-chain recheck) */ }
+    // check failed or slow → continue without blocking (there is a separate on-chain recheck); a late answer still fills the cache
+    try { recv = await withTimeLimit(checkReceivingAccounts(), c.receivingCheckTimeoutMs ?? 4_000, [] as ReceivingAccount[]); } catch { /* see above */ }
     const missing = (sym: AssetSymbol) => recv.find((r) => r.asset === sym && !r.exists);
 
     const offers: Offer[] = [];

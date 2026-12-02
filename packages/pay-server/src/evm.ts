@@ -12,7 +12,7 @@ import { decodePaymentSignatureHeader, encodePaymentRequiredHeader, encodePaymen
 import { HTTPFacilitatorClient, x402ResourceServer, type FacilitatorClient } from '@x402/core/server';
 import type { Network, PaymentPayload, PaymentRequirements, SettleResponse } from '@x402/core/types';
 import { ExactEvmScheme } from '@x402/evm/exact/server';
-import { memoryX402Ledger, sha256Hex, type X402Ledger } from './x402.js';
+import { memoryX402Ledger, sha256Hex, SUPPORTED_TIMEOUT_MS, withTimeLimit, type X402Ledger } from './x402.js';
 import { discoveryProblems, type DiscoveryConfig } from './discovery.js';
 import { extensionsOf, type BondExtensionConfig } from './bond-ext.js';
 import type { PaymentInfo } from './gate.js';
@@ -75,6 +75,8 @@ export interface EvmGateConfig {
   handlerTimeoutMs?: number;
   /** Default 60 */
   maxTimeoutSeconds?: number;
+  /** Time limit for one facilitator's /supported answer; past it the next facilitator is tried (default 8 s) */
+  supportedTimeoutMs?: number;
   resource?: { description?: string; mimeType?: string; serviceName?: string };
   discovery?: DiscoveryConfig;
   /** Optional `extensions.bond` (see @agent402-dev/pay-server/bond-ext). Unset = 402 unchanged; a claim only, payment checks unchanged */
@@ -130,12 +132,19 @@ export function createEvmPaymentGate(c: EvmGateConfig): EvmPaymentGate {
   async function serverFor(f: (typeof named)[number]): Promise<x402ResourceServer | null> {
     const hit = servers.get(f.name);
     if (hit && now() - hit.at < 600_000) return hit.server;
-    let server: x402ResourceServer | null = null;
-    try {
-      const s = new x402ResourceServer(f.client).register(c.network as Network, new ExactEvmScheme());
-      await s.initialize();
-      if (s.getSupportedKind(2, c.network as Network, 'exact')) server = s;
-    } catch { /* outage → try the next facilitator */ }
+    const startedAt = now();
+    const work = (async (): Promise<x402ResourceServer | null> => {
+      try {
+        const s = new x402ResourceServer(f.client).register(c.network as Network, new ExactEvmScheme());
+        await s.initialize();
+        return s.getSupportedKind(2, c.network as Network, 'exact') ? s : null;
+      } catch { return null; /* outage → try the next facilitator */ }
+    })();
+    const TIMED_OUT = Symbol('timed out');
+    const r = await withTimeLimit(work, c.supportedTimeoutMs ?? SUPPORTED_TIMEOUT_MS, TIMED_OUT);
+    const server = r === TIMED_OUT ? null : r;
+    // A slow answer does not hold the 402: next facilitator now; a late answer is kept for the next request
+    if (r === TIMED_OUT) void work.then((late) => { if (late) servers.set(f.name, { at: startedAt, server: late }); });
     servers.set(f.name, { at: server ? now() : now() - 600_000 + 30_000, server });
     return server;
   }

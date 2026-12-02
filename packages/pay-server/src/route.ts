@@ -122,6 +122,7 @@ export function paidRouteHandler(route: PaidRoute, options: () => PaidRouteOptio
       ...(route.discovery ? { discovery: route.discovery } : {}),
       ...(route.bond ? { bond: route.bond } : {}),
       ...(o.gate?.handlerTimeoutMs !== undefined ? { handlerTimeoutMs: o.gate.handlerTimeoutMs } : {}),
+      ...(o.gate?.supportedTimeoutMs !== undefined ? { supportedTimeoutMs: o.gate.supportedTimeoutMs } : {}),
       ...(o.gate?.confirmDelaysMs !== undefined ? { confirmDelaysMs: o.gate.confirmDelaysMs } : {}),
       ...(o.gate?.now ? { now: o.gate.now } : {}),
     });

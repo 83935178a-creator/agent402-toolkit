@@ -47,7 +47,17 @@ export interface X402Config {
   /** First is primary, the rest are fallbacks */
   facilitators: NamedFacilitator[];
   maxTimeoutSeconds: number;
+  /** Time limit for one facilitator's /supported answer; past it that facilitator counts as unavailable for now (default 8 s) */
+  supportedTimeoutMs?: number;
 }
+
+/** Resolves with the promise's value, or with `fallback` once `ms` has passed (the promise keeps running). */
+export function withTimeLimit<T, F>(p: Promise<T>, ms: number, fallback: F): Promise<T | F> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<F>((res) => { timer = setTimeout(() => res(fallback), ms); });
+  return Promise.race([p, limit]).finally(() => clearTimeout(timer));
+}
+export const SUPPORTED_TIMEOUT_MS = 8_000;
 
 // ---------- Facilitator selection (/supported cached briefly) ----------
 // Keep one official x402ResourceServer per facilitator (initialized from that facilitator's /supported)
@@ -56,17 +66,23 @@ const supportedCache = new Map<string, { at: number; chosen: Chosen | null }>();
 const SUPPORTED_TTL_MS = 10 * 60_000;
 
 /** feePayer for exact (v2) on this network from one facilitator's /supported (cached) */
-async function supportedFor(f: NamedFacilitator, network: string, nowMs: number): Promise<Chosen | null> {
+async function supportedFor(f: NamedFacilitator, network: string, nowMs: number, timeoutMs = SUPPORTED_TIMEOUT_MS): Promise<Chosen | null> {
   const key = `${f.name}|${network}`;
   const c = supportedCache.get(key);
   if (c && nowMs - c.at < SUPPORTED_TTL_MS) return c.chosen;
-  let chosen: Chosen | null = null;
-  try {
-    const server = await createCoreServer(f.client, network);
-    const kind = server.getSupportedKind(2, network as PaymentRequirements['network'], 'exact');
-    const feePayer = kind?.extra && typeof kind.extra.feePayer === 'string' ? kind.extra.feePayer : null;
-    if (feePayer) chosen = { facilitator: f, feePayer, transactionVersions: kind?.extra?.transactionVersions, server };
-  } catch { /* outage → null (cached briefly, move on to the next facilitator) */ }
+  const work = (async (): Promise<Chosen | null> => {
+    try {
+      const server = await createCoreServer(f.client, network);
+      const kind = server.getSupportedKind(2, network as PaymentRequirements['network'], 'exact');
+      const feePayer = kind?.extra && typeof kind.extra.feePayer === 'string' ? kind.extra.feePayer : null;
+      return feePayer ? { facilitator: f, feePayer, transactionVersions: kind?.extra?.transactionVersions, server } : null;
+    } catch { return null; /* outage → null (cached briefly, move on to the next facilitator) */ }
+  })();
+  const TIMED_OUT = Symbol('timed out');
+  const r = await withTimeLimit(work, timeoutMs, TIMED_OUT);
+  const chosen = r === TIMED_OUT ? null : r;
+  // A slow answer does not hold the 402: treat it as an outage for now; if it arrives later, keep it for the next request
+  if (r === TIMED_OUT) void work.then((late) => { if (late) supportedCache.set(key, { at: nowMs, chosen: late }); });
   supportedCache.set(key, { at: chosen ? nowMs : nowMs - SUPPORTED_TTL_MS + 30_000, chosen });
   return chosen;
 }
@@ -74,7 +90,7 @@ async function supportedFor(f: NamedFacilitator, network: string, nowMs: number)
 /** First facilitator, primary then fallbacks, that supports exact on this network */
 export async function chooseFacilitator(cfg: X402Config, nowMs: number): Promise<Chosen | null> {
   for (const f of cfg.facilitators) {
-    const c = await supportedFor(f, cfg.network, nowMs);
+    const c = await supportedFor(f, cfg.network, nowMs, cfg.supportedTimeoutMs);
     if (c) return c;
   }
   return null;
@@ -84,7 +100,7 @@ export async function chooseFacilitator(cfg: X402Config, nowMs: number): Promise
 export async function facilitatorForFeePayer(cfg: X402Config, feePayer: unknown, nowMs: number): Promise<Chosen | null> {
   if (typeof feePayer !== 'string') return null;
   for (const f of cfg.facilitators) {
-    const c = await supportedFor(f, cfg.network, nowMs);
+    const c = await supportedFor(f, cfg.network, nowMs, cfg.supportedTimeoutMs);
     if (c?.feePayer === feePayer) return c;
   }
   return null;
