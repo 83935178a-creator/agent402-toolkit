@@ -93,7 +93,7 @@ For example, as a GitHub Actions step after your deploy step (the job fails when
   run: npx -y @agent402-dev/pay-server@^0.10.0 check https://your-endpoint.example.com/paid --json
 ```
 
-Add `--discovery` (next pay-server release; on main now) to also read `/openapi.json` and `/.well-known/x402` on the same origin, the two documents discovery tools such as [x402scan](https://github.com/Merit-Systems/x402scan/blob/main/docs/DISCOVERY.md) read before probing the 402: an `x-payment-info` (protocols, USD price) and a `402` response on each paid operation, `version: 1` and full https resource URLs. Two more GET requests, still no payment header; a missing document is a `note`, a malformed one is a `fix`.
+Add `--discovery` to also read `/openapi.json` and `/.well-known/x402` on the same origin, the two documents discovery tools such as [x402scan](https://github.com/Merit-Systems/x402scan/blob/main/docs/DISCOVERY.md) read before probing the 402: an `x-payment-info` (protocols, USD price) and a `402` response on each paid operation, `version: 1` and full https resource URLs. Two more GET requests, still no payment header; a missing document is a `note`, a malformed one is a `fix`.
 
 ```sh
 npx -y @agent402-dev/pay-server check https://your-endpoint.example.com/paid --discovery
@@ -205,7 +205,7 @@ const handle = paidRouteHandler({
 - If `run` throws, the payment is **not settled** (`RequestRefused` → 422, any other error → 502).
 - `storageLedger()` keeps the payment ledger in your own key-value storage (for example a Durable Object), so a payment cannot be used twice across instances. Without it, the gate's in-memory ledger protects one process only.
 - USDC only. Optional `fromQuery` accepts GET `?…` input; optional `openapi(origin)` returns a document you can serve at `/openapi.json`.
-- Optional `plainPriceMessage: true` (next pay-server release; on main now) adds one plain sentence to the body of the unpaid 402, for clients that cannot pay and only show the error text (for example an MCP tool that relays it): `"Payment required: 0.05 USD per request, paid in USDC on Solana or Base. This endpoint uses x402 (HTTP 402); an x402-capable client or wallet can pay it. Nothing was charged."` Off when unset (the 402 is unchanged). The `PAYMENT-REQUIRED` header, the price and every payment check stay the same.
+- Optional `plainPriceMessage: true` adds one plain sentence to the body of the unpaid 402, for clients that cannot pay and only show the error text (for example an MCP tool that relays it): `"Payment required: 0.05 USD per request, paid in USDC on Solana or Base. This endpoint uses x402 (HTTP 402); an x402-capable client or wallet can pay it. Nothing was charged."` Off when unset (the 402 is unchanged). The `PAYMENT-REQUIRED` header, the price and every payment check stay the same.
 - The [Workers template](https://github.com/agent402-dev/agent402-toolkit/tree/main/packages/pay-server/examples/bond-seller-worker) uses it to sell the same work as a Bond job and per request (`X402_PRICE_USD`).
 
 ## Accept USDC on Base (optional)
