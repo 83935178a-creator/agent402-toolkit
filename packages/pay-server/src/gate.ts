@@ -13,7 +13,7 @@ import { tokenAmountFor, type DailyRate } from './pricing.js';
 import { RECEIPT_HEADER, SOURCE_HEADER, sha256Hex, signReceipt, sourceFromHeader, type ReceiptSigner } from './receipt.js';
 import { A402_DEPRECATION_WARNING, PREQ_DECIMALS, PREQ_MAINNET_MINT, PREQ_TOKEN_PROGRAM } from './preq.js';
 import {
-  buildRequirements, chooseFacilitator, memoryX402Ledger, paymentResponseHeader, settleVerified, verifyPaymentHeader,
+  buildRequirements, chooseFacilitator, facilitatorForFeePayer, memoryX402Ledger, paymentResponseHeader, settleVerified, verifyPaymentHeader,
   type Asset, type NamedFacilitator, type Offer, type ProcessDeps, type X402Config, type X402Ledger,
 } from './x402.js';
 import { discoveryProblems, type DiscoveryConfig } from './discovery.js';
@@ -178,9 +178,14 @@ export function createPaymentGate(c: GateConfig): PaymentGate {
     return list;
   }
 
-  async function quote(resourceUrl: string) {
+  async function quote(resourceUrl: string, preferFeePayer?: string) {
     const healthy = named.filter((f) => (cooldown.get(f.name) ?? 0) <= now());
-    const chosen = await chooseFacilitator(cfgFor(healthy), now());
+    // A paid request is matched against the requirements of the facilitator the buyer signed for (its feePayer), when that
+    // facilitator is one of ours and reachable. Without this, a request that lands while the first facilitator's /supported
+    // answer is briefly missing (or on another instance) is quoted for the next facilitator and the payment is refused as
+    // requirements_mismatch although nothing changed. Price, asset, payTo and the facilitator list are the same either way.
+    const chosen = (preferFeePayer ? await facilitatorForFeePayer(cfgFor(healthy), preferFeePayer, now()) : null)
+      ?? await chooseFacilitator(cfgFor(healthy), now());
     if (!chosen) return null;
     const fac = named.find((f) => f.name === chosen.facilitator.name)!;
     const notOffered: { asset: AssetSymbol; reason: string }[] = [];
@@ -238,10 +243,11 @@ export function createPaymentGate(c: GateConfig): PaymentGate {
     return async (req: Request): Promise<Response> => {
       const url = new URL(req.url);
       const resourceUrl = `${url.origin}${url.pathname}`;
-      const q = await quote(resourceUrl);
+      const header = req.headers.get('payment-signature');
+      const signedFeePayer = header ? (() => { try { const f = (decodePaymentSignatureHeader(header).accepted?.extra as { feePayer?: unknown } | undefined)?.feePayer; return typeof f === 'string' ? f : undefined; } catch { return undefined; } })() : undefined;
+      const q = await quote(resourceUrl, signedFeePayer);
       if (!q) return json(503, { error: 'payment_unavailable', message: `No facilitator is reachable right now. ${NOT_CHARGED}` });
       if (!q.accepts.length) return json(503, { error: 'payment_unavailable', message: `No payment option can be offered right now. ${NOT_CHARGED}`, notOffered: q.notOffered });
-      const header = req.headers.get('payment-signature');
       if (!header) return paymentRequired(resourceUrl, q, {}, 'Payment required');
 
       const d: ProcessDeps = {

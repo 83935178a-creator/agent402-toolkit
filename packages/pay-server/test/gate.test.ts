@@ -433,3 +433,34 @@ describe('receipt source (optional sample check origin)', () => {
     }
   });
 });
+
+describe('paid request is matched against the facilitator the buyer signed for (op test 107, 2026-12-02)', () => {
+  it('both facilitators up, 402 shows the primary, buyer signed for the backup (as another instance quoted) → verified and settled by the backup, not requirements_mismatch', async () => {
+    const ev: Ev = [];
+    const primary = fac(FEE_A, ev);
+    const backup = fac(FEE_B, ev);
+    const s = await setup({ facs: [
+      { spec: { name: 'primary', assets: ['USDC', 'PREQ'] }, f: primary },
+      { spec: { name: 'backup', assets: ['USDC'] }, f: backup },
+    ] });
+    const { pr } = await first402(s.h);
+    expect((pr.accepts[0].extra as { feePayer: string }).feePayer).toBe(FEE_A);
+    const forBackup = { ...pr.accepts[0], extra: { ...(pr.accepts[0].extra as Record<string, unknown>), feePayer: FEE_B } } as PaymentRequirements;
+    const ok = await s.h(req({ 'payment-signature': sign(forBackup) }));
+    expect(ok.status).toBe(200);
+    expect(primary.calls.verify + primary.calls.settle).toBe(0);
+    expect(backup.calls.verify).toBe(1);
+    expect(backup.calls.settle).toBe(1);
+  });
+  it('a feePayer that is not one of our facilitators is still refused as requirements_mismatch, no verify call', async () => {
+    const ev: Ev = [];
+    const primary = fac(FEE_A, ev);
+    const s = await setup({ facs: [{ spec: { name: 'primary', assets: ['USDC', 'PREQ'] }, f: primary }] });
+    const { pr } = await first402(s.h);
+    const stranger = { ...pr.accepts[0], extra: { ...(pr.accepts[0].extra as Record<string, unknown>), feePayer: '11111111111111111111111111111111' } } as PaymentRequirements;
+    const r = await s.h(req({ 'payment-signature': sign(stranger) }));
+    expect(r.status).toBe(402);
+    expect((await r.json()).reason).toBe('requirements_mismatch');
+    expect(primary.calls.verify).toBe(0);
+  });
+});
