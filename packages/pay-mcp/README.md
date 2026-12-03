@@ -36,6 +36,7 @@ Nothing is signed unless every rule passes. **With no configuration, every payme
 - At most one signature per `x402_fetch` call. If the server answers 402 again after payment, it does not sign again.
 - Redirects are followed manually and each hop must be an allowed domain; a disallowed hop is not contacted.
 - Pass `quoteId` from `x402_quote` to `x402_fetch` to refuse if the amount, asset or recipient changed.
+- Optional per-call conditions on `x402_fetch` and `x402_quote`: `maxPrice` (`{"amount": "0.05", "asset": "USDC"}`) refuses any option above that amount or in another asset; `validUntil` (ISO time with offset) means nothing is signed after that moment, checked again right before signing. Both are off unless set and can only add a refusal; configured limits and `quoteId` checks still apply. pay-mcp never signs later on its own (no scheduled payments).
 - A 402 that uses the Machine Payments Protocol (`WWW-Authenticate: Payment`, no x402 header) is read, not paid: `x402_quote` and `x402_fetch` return `protocol: "mpp"` with each Solana `charge` challenge checked against the same rules, and the result is always `refused` (`mpp_payment_not_supported`). Nothing is signed. When a seller sends both, x402 is used.
 - If the server sends a signed receipt (`X-Agent402-Receipt`, from `@agent402-dev/pay-server`), `x402_fetch` checks its signature and that it matches the request, the response body and the payment, reports `receipt.verified`, and keeps the receipt in the local log. A receipt shows which key signed it; whether that key belongs to the seller is for the seller to publish.
 - Daily totals count every payment this server signed, whatever the result.
@@ -88,6 +89,8 @@ A refused `x402_fetch` or `x402_quote` result carries `reasons`. Each reason sta
 | `attestation_block` | a trusted signer says `BLOCK` for this recipient |
 | `quote_not_found_or_expired` | the `quoteId` is unknown or too old |
 | `requirements_changed_since_quote` | amount, asset or recipient changed since `x402_quote` |
+| `over_call_max_price` | the option is above the call's `maxPrice`, in another asset, or `maxPrice` is unreadable |
+| `call_expired` | the call's `validUntil` has passed (or is unreadable); nothing was signed |
 | `no_wallet` | no Solana key file (`X402_KEYPAIR_PATH`) |
 | `evm_key_missing` | Base option chosen but no `X402_EVM_KEY_PATH` |
 | `confirmation_required` | a human must confirm and this client cannot ask (result `confirmation_required`) |

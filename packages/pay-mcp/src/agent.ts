@@ -16,6 +16,7 @@ import { withSmallest } from './units.js';
 import { parseBondClaim, unbondedNeedsConfirm, verifyBondClaim, type BondCheck, type BondCheckDeps, type BondPreferPolicy } from './bond-402.js';
 import type { Wallet } from './wallet.js';
 import { checkAttestation, type AttestationPolicy } from './attestation.js';
+import { maxPriceReasons, validUntilReasons, type CallConditions } from './call-conditions.js';
 
 /** Refusal code: the request failed before anything was signed (DNS, TLS, connection, oversized response headers) */
 export const REQUEST_FAILED = 'request_failed';
@@ -128,7 +129,7 @@ export function pauseAfterRefusalsFromEnv(env: { X402_PAUSE_AFTER_REFUSALS?: str
 
 export const PAUSED_AFTER_REFUSALS = 'paused_after_refusals';
 
-export interface RequestSpec { url: string; method?: string; headers?: Record<string, string>; body?: string; /** signed attestation about the receiver (only read when X402_ATTESTATION_SIGNERS is set) */ attestation?: string }
+export interface RequestSpec extends CallConditions { url: string; method?: string; headers?: Record<string, string>; body?: string; /** signed attestation about the receiver (only read when X402_ATTESTATION_SIGNERS is set) */ attestation?: string }
 
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 
@@ -256,6 +257,14 @@ export function createAgent(d: AgentDeps) {
         if (spec.attestation || c.effect !== 'pass') attestation = { effect: c.effect, ...(c.verdict ? { verdict: c.verdict, signer: c.signer, expiresAt: c.expiresAt } : {}), ...(c.reason ? { reason: c.reason } : {}) };
       }
     }
+    // Opt-in per-call conditions (maxPrice, validUntil): only for options that passed every other rule; they can only refuse
+    if (spec.maxPrice !== undefined || spec.validUntil !== undefined) {
+      for (const e of evs) {
+        if (!e.ok) continue;
+        const reasons = [...validUntilReasons(spec.validUntil, now()), ...maxPriceReasons(spec.maxPrice, { asset: e.asset, amount: e.requirement.amount })];
+        if (reasons.length) { e.ok = false; e.reasons.push(...reasons); }
+      }
+    }
     const pick = chooseWithReason(d.policy, evs, d.evm?.prefer ?? 'solana');
     // Opt-in bond preference: check a claimed bond on chain (never trusted as sent); an unbonded seller can only get an extra confirmation
     let bond: FetchOutcome['bond'];
@@ -335,6 +344,10 @@ export function createAgent(d: AgentDeps) {
       if (ans === 'unsupported') return refuse('confirmation_required', ['confirmation_required: this client cannot ask for confirmation (MCP elicitation); payment not made']);
       if (ans === 'decline') return refuse('declined_by_user', ['declined_by_user']);
     }
+
+    // validUntil is checked again here: a confirmation can take a while, and nothing is signed after that moment
+    const late = validUntilReasons(spec.validUntil, now());
+    if (late.length) return refuse('refused', late);
 
     // Sign (only once per request)
     const pid = d.paymentId && !onBase ? (() => { const id = newPaymentId(); const ext = paymentIdExtension((a.pr as { extensions?: unknown }).extensions, id); return ext ? { id, ext } : null; })() : null;

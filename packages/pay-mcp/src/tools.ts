@@ -144,6 +144,8 @@ export function createPayServer(d: PayServerDeps): McpServer {
     method: z.enum(['GET', 'POST']).optional().describe('HTTP method (default GET).'),
     headers: z.record(z.string(), z.string()).optional().describe('Extra request headers, for example content-type. Payment headers are added by the tool.'),
     body: z.string().max(100_000).optional().describe('Request body for POST, as text (at most 100,000 characters).'),
+    maxPrice: z.object({ amount: z.string().max(24).describe('Decimal amount in whole asset units, for example "0.05".'), asset: z.string().max(16).describe('Asset symbol, for example "USDC".') }).optional().describe('Optional per-call ceiling. Any payment option above this amount, or in another asset, is refused before signing (over_call_max_price). Never raises a configured limit.'),
+    validUntil: z.string().max(40).optional().describe('Optional ISO time with offset, for example "2026-12-04T09:00:00Z". After this moment nothing is signed (call_expired); checked before signing, also after a confirmation. pay-mcp never signs later on its own.'),
     // Only listed when the user set X402_ATTESTATION_SIGNERS, so the tool schema is unchanged by default
     ...(d.attestation?.signers.length ? { attestation: z.string().max(4096).optional().describe('Optional signed attestation about the payment receiver (JSON or base64url JSON, v1). Checked offline against X402_ATTESTATION_SIGNERS: BLOCK, invalid, expired or untrusted refuses; WARN asks for confirmation; it never raises a limit.') } : {}),
   };
