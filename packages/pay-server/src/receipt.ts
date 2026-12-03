@@ -6,9 +6,18 @@ import { PublicKey } from '@solana/web3.js';
 export const RECEIPT_HEADER = 'x-agent402-receipt';
 export const RECEIPT_KIND = 'agent402.x402-receipt';
 
+/** Signature algorithms this package can sign and check. A receipt without `alg` is Ed25519 (every receipt made so far) */
+export const RECEIPT_ALGS = ['ed25519'] as const;
+export type ReceiptAlg = (typeof RECEIPT_ALGS)[number];
+
 export interface Receipt {
   v: 1;
   kind: typeof RECEIPT_KIND;
+  /**
+   * Optional signature algorithm (crypto agility). Absent = 'ed25519'. signReceipt does not write it, so receipt bytes stay
+   * as before; checkers refuse any other value with `unsupported_alg` instead of guessing.
+   */
+  alg?: ReceiptAlg;
   issuedAt: string;
   /** path is the URL path and query as the server received it */
   request: { method: string; path: string; bodySha256: string | null };

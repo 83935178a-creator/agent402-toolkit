@@ -8,6 +8,8 @@
 //   { "v": 1, "subject": "<payTo>", "verdict": "ALLOW" | "WARN" | "BLOCK", "issuedAt": <unix s>, "expiresAt": <unix s>,
 //     "signer": "<base58 Ed25519 public key>", "sig": "<base64url Ed25519 signature>" }
 // Signed message (UTF-8): "agent402-attestation-v1\n" + subject + "\n" + verdict + "\n" + issuedAt + "\n" + expiresAt
+// Optional "alg" (crypto agility): absent or "ed25519" is the only accepted value; anything else is refused as
+// attestation_unsupported_alg before any signature check. A future algorithm would come with a new signed-message prefix.
 import { getBase58Encoder } from '@solana/kit';
 
 export const ATTESTATION_PREFIX = 'agent402-attestation-v1';
@@ -33,14 +35,16 @@ export function attestationPolicyFromEnv(env: AttestationEnv): AttestationPolicy
   return { signers, required: signers.length > 0 && (env.X402_ATTESTATION_REQUIRED ?? '').trim().toLowerCase() === 'on' };
 }
 
-export interface Attestation { subject: string; verdict: 'ALLOW' | 'WARN' | 'BLOCK'; issuedAt: number; expiresAt: number; signer: string; sig: string }
+export const ATTESTATION_ALGS = ['ed25519'] as const;
+
+export interface Attestation { alg?: 'ed25519'; subject: string; verdict: 'ALLOW' | 'WARN' | 'BLOCK'; issuedAt: number; expiresAt: number; signer: string; sig: string }
 
 export function attestationMessage(a: Pick<Attestation, 'subject' | 'verdict' | 'issuedAt' | 'expiresAt'>): string {
   return `${ATTESTATION_PREFIX}\n${a.subject}\n${a.verdict}\n${a.issuedAt}\n${a.expiresAt}`;
 }
 
 /** Parse the envelope (JSON text or base64url JSON). Returns the reasons it is unusable */
-export function parseAttestation(token: string): { att: Attestation } | { invalid: string } {
+export function parseAttestation(token: string): { att: Attestation } | { invalid: string; code?: 'unsupported_alg' } {
   if (typeof token !== 'string' || !token.trim() || token.length > MAX_TOKEN_LEN) return { invalid: 'attestation is empty or too long' };
   let o: unknown;
   const t = token.trim();
@@ -48,6 +52,7 @@ export function parseAttestation(token: string): { att: Attestation } | { invali
   if (!o || typeof o !== 'object') return { invalid: 'attestation is not an object' };
   const r = o as Record<string, unknown>;
   if (r.v !== 1) return { invalid: 'unsupported attestation version' };
+  if (r.alg !== undefined && r.alg !== 'ed25519') return { invalid: `alg ${String(r.alg).slice(0, 32)} is not supported (ed25519 only)`, code: 'unsupported_alg' };
   if (typeof r.subject !== 'string' || !r.subject || r.subject.length > 128) return { invalid: 'attestation subject is missing' };
   if (typeof r.verdict !== 'string' || !VERDICTS.has(r.verdict)) return { invalid: 'attestation verdict must be ALLOW, WARN or BLOCK' };
   if (!Number.isSafeInteger(r.issuedAt) || !Number.isSafeInteger(r.expiresAt)) return { invalid: 'attestation issuedAt/expiresAt must be integer unix seconds' };
@@ -82,7 +87,11 @@ export async function checkAttestation(p: AttestationPolicy, token: string | und
   if (!p.signers.length) return { effect: 'pass' };
   if (token === undefined || token === '') return p.required ? { effect: 'refuse', reason: 'attestation_missing: X402_ATTESTATION_REQUIRED=on and no attestation was attached' } : { effect: 'pass' };
   const parsed = parseAttestation(token);
-  if ('invalid' in parsed) return { effect: 'refuse', reason: `attestation_invalid: ${parsed.invalid}` };
+  if ('invalid' in parsed) {
+    return parsed.code === 'unsupported_alg'
+      ? { effect: 'refuse', reason: `attestation_unsupported_alg: ${parsed.invalid}` }
+      : { effect: 'refuse', reason: `attestation_invalid: ${parsed.invalid}` };
+  }
   const a = parsed.att;
   const base = { verdict: a.verdict, signer: a.signer, expiresAt: a.expiresAt };
   if (!p.signers.includes(a.signer)) return { effect: 'refuse', reason: `attestation_signer_not_trusted: ${a.signer}`, ...base };

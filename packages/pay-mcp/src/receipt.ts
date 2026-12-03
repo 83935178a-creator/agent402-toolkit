@@ -33,13 +33,15 @@ export async function checkReceipt(token: string, e: ReceiptExpect): Promise<Rec
   const parts = token.split('.');
   if (parts.length !== 2 || token.length > 8_000) return fail(null, ['receipt_malformed']);
   let bytes: Uint8Array;
-  let r: { v?: number; kind?: string; signer?: string; request?: { method?: string; path?: string; bodySha256?: string | null }; response?: { bodySha256?: string }; payment?: Record<string, string | null> };
+  let r: { v?: number; kind?: string; alg?: unknown; signer?: string; request?: { method?: string; path?: string; bodySha256?: string | null }; response?: { bodySha256?: string }; payment?: Record<string, string | null> };
   try {
     bytes = b64urlDecode(parts[0]);
     r = JSON.parse(new TextDecoder().decode(bytes));
   } catch { return fail(null, ['receipt_malformed']); }
   const signer = typeof r.signer === 'string' ? r.signer : null;
   if (r.v !== 1 || r.kind !== 'agent402.x402-receipt' || !signer) return fail(signer, ['receipt_unknown_format']);
+  // Absent alg = Ed25519 (all receipts so far). Any other value is refused by name, never checked as Ed25519
+  if (r.alg !== undefined && r.alg !== 'ed25519') return fail(signer, [`unsupported_alg: ${String(r.alg).slice(0, 32)}`]);
   let sigOk = false;
   try {
     const pub = getBase58Encoder().encode(signer);

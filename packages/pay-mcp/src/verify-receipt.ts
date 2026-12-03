@@ -5,6 +5,8 @@ import { getBase58Encoder } from '@solana/kit';
 
 export interface ReceiptFields {
   v: number; kind: string; issuedAt?: string; signer: string;
+  /** Optional signature algorithm; absent = 'ed25519'. Other values are refused with unsupported_alg */
+  alg?: string;
   request?: { method?: string; path?: string; bodySha256?: string | null };
   response?: { status?: number; bodySha256?: string };
   payment?: { network?: string; asset?: string; amount?: string; payTo?: string; transaction?: string | null };
@@ -58,6 +60,10 @@ export async function verifyReceipt(token: string, o: VerifyOptions = {}) {
   const r = dec.fields;
   if (r.v !== 1 || r.kind !== 'agent402.x402-receipt' || typeof r.signer !== 'string') {
     return { result: 'malformed' as const, verified: false, reasons: ['receipt_unknown_format'], receipt: r };
+  }
+  if (r.alg !== undefined && r.alg !== 'ed25519') {
+    return { result: 'not_verified' as const, verified: false, signer: r.signer, receipt: r,
+      reasons: [`unsupported_alg: ${String(r.alg).slice(0, 32)} (this version checks ed25519 receipts only)`] };
   }
   const checks: Check[] = [];
   let sigOk = false;

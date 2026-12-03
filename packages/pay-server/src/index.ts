@@ -11,7 +11,7 @@ export {
   DEFAULT_GUARDS, fixRate, samplePrice, tokenAmountFor, PREQ_POOL_TARGET, A402_POOL_TARGET,
   type DailyRate, type PoolTarget, type PriceSample, type RateGuards,
 } from './pricing.js';
-export { receiptSignerFromBytes, signReceipt, sourceFromHeader, RECEIPT_HEADER, SOURCE_HEADER, type Receipt, type ReceiptSigner, type ReceiptSource } from './receipt.js';
+export { receiptSignerFromBytes, signReceipt, sourceFromHeader, RECEIPT_HEADER, SOURCE_HEADER, RECEIPT_ALGS, type Receipt, type ReceiptAlg, type ReceiptSigner, type ReceiptSource } from './receipt.js';
 export { signRegistration, REGISTRATION_PATH, type RegistrationDocument, type RegistrationPayload } from './registration.js';
 export { memoryX402Ledger, ledgerClaim, SETTLE_UNKNOWN_EXPIRY_MS, type X402Ledger, type LedgerEntry, type Asset } from './x402.js';
 export { bazaarDeclaration, discoveryProblems, DISCOVERY_DESCRIPTION_MAX, type BazaarDeclaration, type BazaarRouteSpec, type DiscoveryConfig } from './discovery.js';
