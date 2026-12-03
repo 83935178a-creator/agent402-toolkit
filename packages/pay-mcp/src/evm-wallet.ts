@@ -65,8 +65,11 @@ export function evmWalletFromKey(key: Hex, network: EvmNetwork, policy: PayPolic
     network,
     get signedCount() { return signed; },
     async signBytes(): Promise<Uint8Array> { throw new Error('Bond signing is Solana only; the Base wallet signs x402 payments only'); },
-    async sign(resource: PaymentRequired['resource'], requirement: PaymentRequirements) {
+    async sign(resource: PaymentRequired['resource'], requirement: PaymentRequirements, extensions?: Record<string, unknown>) {
       if (requirement.network !== network) throw new EvmAuthorizationMismatch('network');
+      // Only the discovery metadata echo (X402_DISCOVERY_ECHO) is accepted, and it is attached after every check below:
+      // the official client is never given extensions (some change how a Base payment is built), and the signature does not cover them
+      if (extensions !== undefined && (Object.keys(extensions).length !== 1 || !('bazaar' in extensions))) throw new EvmAuthorizationMismatch('unexpected extensions');
       const payload = await client.createPaymentPayload({ x402Version: 2, resource, accepts: [requirement] } as PaymentRequired);
       signed++;
       const p = payload.payload as { authorization?: Authorization; signature?: Hex; permit2Authorization?: unknown };
@@ -89,7 +92,7 @@ export function evmWalletFromKey(key: Hex, network: EvmNetwork, policy: PayPolic
         signature: p.signature,
       });
       if (!ok) throw new EvmAuthorizationMismatch('signature does not verify against the USDC domain');
-      return encodePaymentSignatureHeader(payload);
+      return encodePaymentSignatureHeader(extensions ? ({ ...payload, extensions } as typeof payload) : payload);
     },
     async balances() { return { USDC: 'not checked (Base balance reading is not part of this version)' }; },
   };

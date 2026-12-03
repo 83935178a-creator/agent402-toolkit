@@ -324,6 +324,13 @@
           "isRequired": false,
           "format": "string",
           "isSecret": false
+        },
+        {
+          "name": "X402_DISCOVERY_ECHO",
+          "description": "Set to on to copy the seller's declared extensions.bazaar into the payment, as the official x402 client does, so the settling facilitator can list the seller. Metadata only. Default off.",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false
         }
       ]
     }

@@ -60,6 +60,8 @@ export interface PayServerDeps {
   pauseAfterRefusals?: number;
   /** Opt-in payment-identifier echo (X402_PAYMENT_ID) */
   paymentId?: boolean;
+  /** Opt-in discovery metadata echo (X402_DISCOVERY_ECHO) */
+  discoveryEcho?: boolean;
   /** Read-only reader of standing SPL allowances (delegates) on the wallet's token accounts (rpcAllowances). Missing = not shown */
   allowances?: (owner: string, mints: Record<string, string | undefined>) => Promise<TokenAllowance[] | null>;
 }

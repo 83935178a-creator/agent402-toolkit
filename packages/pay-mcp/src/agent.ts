@@ -69,6 +69,30 @@ export interface AgentDeps {
    *  payment id with the payment (the seller can then answer a repeat of the same paid request without charging again).
    *  Adds no payment and loosens no rule; Base options and sellers without the extension are unchanged. Missing = off */
   paymentId?: boolean;
+  /** Opt-in (X402_DISCOVERY_ECHO=on): copy the seller's declared `extensions.bazaar` into the payment payload, as the official x402
+   *  client does, so the facilitator that settles the payment can list the seller in its discovery catalog. Metadata only: the
+   *  signed transfer, amount, recipient and every rule are unchanged; skipped when the declaration is larger than
+   *  DISCOVERY_ECHO_MAX_BYTES (keeps the payment header small). Missing = off */
+  discoveryEcho?: boolean;
+}
+
+/** X402_DISCOVERY_ECHO: unset, empty or 'off' = off; 'on' = on; anything else stops the server at start */
+export function discoveryEchoFromEnv(env: { X402_DISCOVERY_ECHO?: string }): boolean {
+  const v = (env.X402_DISCOVERY_ECHO ?? '').trim().toLowerCase();
+  if (!v || v === 'off') return false;
+  if (v === 'on') return true;
+  throw new Error("X402_DISCOVERY_ECHO must be 'on' or 'off' (or unset)");
+}
+
+/** Largest `extensions.bazaar` declaration (JSON bytes) that is echoed; a bigger one is left out so the payment header stays small */
+export const DISCOVERY_ECHO_MAX_BYTES = 4000;
+
+/** `{ bazaar }` copied unchanged from the 402's declared extensions, or null when absent, not an object, or too large */
+export function discoveryEchoExtension(declared: unknown): Record<string, unknown> | null {
+  const decl = declared && typeof declared === 'object' && !Array.isArray(declared) ? (declared as Record<string, unknown>).bazaar : undefined;
+  if (!decl || typeof decl !== 'object' || Array.isArray(decl)) return null;
+  if (new TextEncoder().encode(JSON.stringify(decl)).length > DISCOVERY_ECHO_MAX_BYTES) return null;
+  return { bazaar: decl };
 }
 
 /** X402_PAYMENT_ID: unset, empty or 'off' = off; 'on' = on; anything else stops the server at start */
@@ -315,8 +339,10 @@ export function createAgent(d: AgentDeps) {
     // Sign (only once per request)
     const pid = d.paymentId && !onBase ? (() => { const id = newPaymentId(); const ext = paymentIdExtension((a.pr as { extensions?: unknown }).extensions, id); return ext ? { id, ext } : null; })() : null;
     if (pid) pay.paymentId = pid.id;
+    const echo = d.discoveryEcho ? discoveryEchoExtension((a.pr as { extensions?: unknown }).extensions) : null;
+    const ext = pid || echo ? { ...(echo ?? {}), ...(pid?.ext ?? {}) } : null;
     let header: string;
-    try { header = pid ? await wallet.sign(a.pr.resource, r, pid.ext) : await wallet.sign(a.pr.resource, r); } catch (e) {
+    try { header = ext ? await wallet.sign(a.pr.resource, r, ext) : await wallet.sign(a.pr.resource, r); } catch (e) {
       if (!(e instanceof EvmAuthorizationMismatch)) throw e;
       // Signed but the signed values differ from what was checked: nothing is sent
       record({ ...base, ...pay, result: 'refused', reasons: [e.message], signed: true });
