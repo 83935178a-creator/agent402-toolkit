@@ -26,7 +26,9 @@ const LOOKALIKE: Record<string, string> = { 'solana-mainnet': SOLANA_MAINNET, 's
 const DESCRIPTION_MAX = 500;
 // Node.js fetch (undici) refuses a response whose headers together pass 16 KB (UND_ERR_HEADERS_OVERFLOW) before the 402 can be read
 const NODE_HEADERS_MAX = 16 * 1024;
-const HEADER_LARGE = 8 * 1024;
+// Python aiohttp refuses a header line over 8190 bytes by default (name included); 8000 leaves a margin (queue 359).
+const AIOHTTP_LINE_MAX = 8190;
+const HEADER_LARGE = 8000;
 const ICON_FORMATS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif']);
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -93,7 +95,11 @@ export function inspect402(a: Answer, requestUrl: string): Finding[] {
     return out;
   }
   out.push(f('ok', 'header', 'PAYMENT-REQUIRED header decodes.'));
-  if (header.length > HEADER_LARGE) out.push(f('note', 'header_large', `PAYMENT-REQUIRED header is ${header.length} bytes. Node.js fetch refuses responses whose headers add up to more than ${NODE_HEADERS_MAX} bytes (UND_ERR_HEADERS_OVERFLOW), so Node-based buyers can fail before they read the 402; fewer accepts options or a shorter description and extensions keep it small.`));
+  if (header.length > HEADER_LARGE) {
+    const line = 'PAYMENT-REQUIRED: '.length + header.length;
+    const over = line > AIOHTTP_LINE_MAX ? ` This header line is ${line} bytes, over that limit.` : '';
+    out.push(f('note', 'header_large', `PAYMENT-REQUIRED header is ${header.length} bytes. Python aiohttp refuses a header line over ${AIOHTTP_LINE_MAX} bytes (name included) by default, and Node.js fetch refuses responses whose headers add up to more than ${NODE_HEADERS_MAX} bytes (UND_ERR_HEADERS_OVERFLOW), so buyers on those clients can fail before they read the 402.${over} Fewer accepts options or a shorter description and extensions keep it small.`));
+  }
   if (pr.x402Version !== 2) out.push(f('fix', 'version', `x402Version is ${JSON.stringify(pr.x402Version ?? null)}; the header format is x402 v2.`));
   const accepts = Array.isArray(pr.accepts) ? (pr.accepts as unknown[]).filter(isObj) : [];
   if (!accepts.length) out.push(f('fix', 'accepts_empty', 'accepts is empty: there is nothing a buyer can pay.'));

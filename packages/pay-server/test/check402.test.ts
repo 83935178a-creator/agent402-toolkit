@@ -146,11 +146,24 @@ describe('check402Url (local seller)', () => {
     const fake = (async () => new Response(null, { status: 308, headers: { location: 'https://other.example/' } })) as unknown as typeof fetch;
     expect((await check402Url(URL0, {}, fake))[0].code).toBe('redirect');
   });
-  it('large 402 headers (queue 342): a note above 8 KB, a fix when Node fetch refuses the headers, other request errors still throw', async () => {
+  it('large 402 headers (queue 342, 359): a note above 8000 bytes (aiohttp line limit 8190), a fix when Node fetch refuses the headers, other request errors still throw', async () => {
     const many = Array.from({ length: 40 }, (_, i) => sol({ amount: String(1000 + i), extra: { feePayer: '2wKupLR9q6wXYppw8Gr2NvWxKBUqm4PPJKkQfoxHDBg4', note: 'x'.repeat(120) } }));
     expect(encodePaymentRequiredHeader(pr({ accepts: many }) as never).length).toBeGreaterThan(8 * 1024);
     expect(codes(answer(pr({ accepts: many })))).toContain('note:header_large');
     expect(codes(answer(pr()))).not.toContain('note:header_large');
+    // Queue 359: aiohttp's 8190-byte header line limit (Bosco Labs write-up, 2026-11-17) — note from 8000 bytes, below Node's 16 KB.
+    const pad = (n: number) => encodePaymentRequiredHeader(pr({ accepts: [sol({ extra: { feePayer: '2wKupLR9q6wXYppw8Gr2NvWxKBUqm4PPJKkQfoxHDBg4', note: 'x'.repeat(n) } })] }) as never).length;
+    let n = 5000; while (pad(n) <= 8100) n += 3;
+    const near = pr({ accepts: [sol({ extra: { feePayer: '2wKupLR9q6wXYppw8Gr2NvWxKBUqm4PPJKkQfoxHDBg4', note: 'x'.repeat(n) } })] });
+    const nearLen = pad(n);
+    expect(nearLen).toBeGreaterThan(8000);
+    expect(nearLen + 'PAYMENT-REQUIRED: '.length).toBeLessThanOrEqual(8190);
+    const nearNote = inspect402(answer(near), URL0).find((x) => x.code === 'header_large');
+    expect(nearNote?.level).toBe('note');
+    expect(nearNote?.message).toContain('aiohttp');
+    expect(nearNote?.message).not.toContain('over that limit');
+    const bigNote = inspect402(answer(pr({ accepts: many })), URL0).find((x) => x.code === 'header_large');
+    expect(bigNote?.message).toContain('over that limit');
     const overflow = (async () => { throw Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('Headers Overflow Error'), { code: 'UND_ERR_HEADERS_OVERFLOW' }) }); }) as unknown as typeof fetch;
     const r = await check402UrlWithPrices(URL0, {}, overflow);
     expect(r.findings.map((x) => `${x.level}:${x.code}`)).toEqual(['fix:headers_too_large']);
