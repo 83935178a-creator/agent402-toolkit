@@ -39,13 +39,24 @@ export function rpcChain(rpcUrl: string, o: RpcOptions = {}): ChainReader {
   const f = o.fetchImpl ?? fetch;
   const commitment = o.commitment ?? 'confirmed';
   let id = 0;
+  // Solana mainnet now carries version-1 transactions (some facilitators settle with them): ask for up to 1,
+  // and drop to 0 for good if the node refuses the parameter value itself (an older node).
+  let maxTxVersion = 1;
   async function call<T>(method: string, params: unknown[]): Promise<T> {
     const res = await f(rpcUrl, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }) });
     if (!res.ok) throw new Error(`rpc ${method}: HTTP ${res.status}`);
     const j = (await res.json()) as { result?: T; error?: { code: number; message: string } };
-    if (j.error) throw new Error(`rpc ${method}: ${j.error.code}`);
+    if (j.error) {
+      const e = new Error(`rpc ${method}: ${j.error.code}`) as Error & { rpcMessage?: string };
+      e.rpcMessage = String(j.error.message ?? '');
+      throw e;
+    }
     return j.result as T;
   }
+  const refusesVersionParam = (e: unknown) => {
+    const m = (e as { rpcMessage?: string })?.rpcMessage ?? '';
+    return /maxSupportedTransactionVersion|invalid param/i.test(m) && !/Transaction version \(\d+\) is not supported/i.test(m);
+  };
   return {
     async loadTx(signature) {
       type Raw = {
@@ -53,7 +64,14 @@ export function rpcChain(rpcUrl: string, o: RpcOptions = {}): ChainReader {
         transaction: { signatures: string[]; message: { accountKeys: string[] } };
       } | null;
       type Raw2 = { accountIndex: number; mint: string; owner?: string; uiTokenAmount: { amount: string } };
-      const r = await call<Raw>('getTransaction', [signature, { encoding: 'json', commitment, maxSupportedTransactionVersion: 0 }]);
+      const ask = (v: number) => call<Raw>('getTransaction', [signature, { encoding: 'json', commitment, maxSupportedTransactionVersion: v }]);
+      let r: Raw;
+      try { r = await ask(maxTxVersion); }
+      catch (e) {
+        if (maxTxVersion !== 1 || !refusesVersionParam(e)) throw e;
+        maxTxVersion = 0;
+        r = await ask(0);
+      }
       if (!r || !r.meta) return null;
       const keys = [...r.transaction.message.accountKeys, ...(r.meta.loadedAddresses?.writable ?? []), ...(r.meta.loadedAddresses?.readonly ?? [])];
       const tb = (xs?: Raw2[]) => (xs ?? []).map((b) => ({ accountIndex: b.accountIndex, mint: b.mint, owner: b.owner, amount: b.uiTokenAmount.amount }));

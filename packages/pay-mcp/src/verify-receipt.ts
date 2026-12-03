@@ -114,11 +114,22 @@ export async function verifyReceipt(token: string, o: VerifyOptions = {}) {
 }
 
 /** getTransaction over JSON-RPC (encoding json: only the token balances are used); null when not found. Read only */
-export function rpcReadTx(rpc: string) {
+// Solana mainnet now carries version-1 transactions (some facilitators settle with them): ask for up to 1,
+// and drop to 0 if the node refuses the parameter value itself (an older node).
+export function rpcReadTx(rpc: string, f: typeof fetch = fetch) {
+  let maxTxVersion = 1;
+  const ask = async (signature: string, v: number) => {
+    const r = await f(rpc, { method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(20_000),
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getTransaction', params: [signature, { encoding: 'json', maxSupportedTransactionVersion: v, commitment: 'confirmed' }] }) });
+    return (await r.json()) as { result?: ChainTx | null; error?: { message: string } };
+  };
   return async (signature: string): Promise<ChainTx | null> => {
-    const r = await fetch(rpc, { method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(20_000),
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getTransaction', params: [signature, { encoding: 'json', maxSupportedTransactionVersion: 0, commitment: 'confirmed' }] }) });
-    const j = (await r.json()) as { result?: ChainTx | null; error?: { message: string } };
+    let j = await ask(signature, maxTxVersion);
+    const m = String(j.error?.message ?? '');
+    if (j.error && maxTxVersion === 1 && /maxSupportedTransactionVersion|invalid param/i.test(m) && !/Transaction version \(\d+\) is not supported/i.test(m)) {
+      maxTxVersion = 0;
+      j = await ask(signature, 0);
+    }
     if (j.error) throw new Error(`rpc getTransaction: ${String(j.error.message).replace(/https?:\/\/\S+/g, '[address]').slice(0, 200)}`);
     return j.result ?? null;
   };
