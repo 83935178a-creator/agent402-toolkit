@@ -1,6 +1,8 @@
 // @agent402-dev/pay-server rpcChain.loadTx: asks for version-1 transactions (some facilitators settle with them) and drops to 0 on older nodes.
 import { describe, expect, it } from 'vitest';
 import { rpcChain } from '@agent402-dev/pay-server';
+import { presentSignatures } from '@agent402-dev/pay-server/x402';
+import { Keypair } from '@solana/web3.js';
 
 const V1_REFUSED = 'Transaction version (1) is not supported by the requesting client. Please try the request again with the following configuration parameter: "maxSupportedTransactionVersion": 1';
 const tx = (version: number | 'legacy') => ({
@@ -38,5 +40,27 @@ describe('rpcChain.loadTx transaction versions', () => {
     const n = node(() => ({ error: { code: -32015, message: V1_REFUSED.replace('(1)', '(2)') } }));
     await expect(rpcChain('https://rpc.invalid', { fetchImpl: n.f }).loadTx('S1')).rejects.toThrow(/getTransaction: -32015/);
     expect(n.asked).toEqual([1]);
+  });
+});
+
+describe('presentSignatures on version-1 transactions', () => {
+  // SIMD-0385 layout (checked against two mainnet x402 settlements, 12-2026): 0x81, header (3), config mask (4), blockhash (32),
+  // two counts, addresses, config values, instructions, then the signatures at the tail with no length prefix.
+  const v1 = (sigs: Uint8Array[]) => {
+    const body = new Uint8Array(42 + 4 * 32 + 20);
+    body[0] = 0x81; body[1] = sigs.length; body[2] = 1; body[3] = 3; body[40] = 1; body[41] = 4;
+    const out = new Uint8Array(body.length + sigs.length * 64);
+    out.set(body); sigs.forEach((s, k) => out.set(s, body.length + k * 64));
+    return Buffer.from(out).toString('base64');
+  };
+  it('reads the filled signatures from the tail and skips empty slots', () => {
+    const a = Keypair.generate().secretKey.slice(0, 64);
+    const legacy = Buffer.concat([Buffer.from([1]), Buffer.from(a), Buffer.alloc(40)]).toString('base64');
+    const expected = presentSignatures(legacy);
+    expect(expected).toHaveLength(1);
+    expect(presentSignatures(v1([new Uint8Array(64), a]))).toEqual(expected);
+  });
+  it('returns nothing for a truncated version-1 transaction', () => {
+    expect(presentSignatures(Buffer.from([0x81, 2, 1, 3]).toString('base64'))).toEqual([]);
   });
 });

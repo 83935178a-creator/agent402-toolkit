@@ -216,6 +216,18 @@ export type SettleOutcome =
 /** Signatures already filled in a partially signed transaction (base64) (the buyer's signatures). Empty slots (all zeros) are left out */
 export function presentSignatures(txBase64: string): string[] {
   const buf = Uint8Array.from(atob(txBase64), (c) => c.charCodeAt(0));
+  // Version-1 transactions (SIMD-0385, mainnet since 2026-09): byte 0 is 0x81, byte 1 the number of required signatures,
+  // and the signatures sit at the tail with no length prefix.
+  if (buf[0] === 0x81) {
+    const count = buf[1] ?? 0, start = buf.length - count * 64;
+    if (!count || start < 42) return [];
+    const sigs: string[] = [];
+    for (let k = 0; k < count; k++) {
+      const sig = buf.subarray(start + k * 64, start + (k + 1) * 64);
+      if (sig.some((x) => x !== 0)) sigs.push(base58Encode(sig));
+    }
+    return sigs;
+  }
   let n = 0, shift = 0, i = 0;
   for (;;) { const b = buf[i++]; n |= (b & 0x7f) << shift; if (!(b & 0x80)) break; shift += 7; }
   const out: string[] = [];
