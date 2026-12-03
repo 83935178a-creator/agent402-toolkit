@@ -21,6 +21,8 @@ const KNOWN_USDC: Record<string, { label: string; usdc: string }> = {
   'eip155:84532': { label: 'Base Sepolia', usdc: '0x036cbd53842c5426634e7929541ec2318f3dcf7e' },
 };
 const OLD_NAMES: Record<string, string> = { solana: SOLANA_MAINNET, 'solana-devnet': SOLANA_DEVNET, base: 'eip155:8453', 'base-sepolia': 'eip155:84532' };
+// Names seen in the field that are neither x402 v1 names nor CAIP-2 ids; buyers that match CAIP-2 skip them
+const LOOKALIKE: Record<string, string> = { 'solana-mainnet': SOLANA_MAINNET, 'solana-mainnet-beta': SOLANA_MAINNET, 'mainnet-beta': SOLANA_MAINNET, 'base-mainnet': 'eip155:8453' };
 const DESCRIPTION_MAX = 500;
 // Node.js fetch (undici) refuses a response whose headers together pass 16 KB (UND_ERR_HEADERS_OVERFLOW) before the 402 can be read
 const NODE_HEADERS_MAX = 16 * 1024;
@@ -43,9 +45,10 @@ function checkOption(r: Record<string, unknown>, i: number): Finding[] {
   const network = typeof r.network === 'string' ? r.network : '';
   if (r.scheme !== 'exact') out.push(f('fix', 'scheme', `${p}: scheme is ${JSON.stringify(r.scheme ?? null)}; buyer tools pay the "exact" scheme.`));
   if (OLD_NAMES[network]) out.push(f('fix', 'network_name', `${p}: network "${network}" is a v1 name; x402 v2 uses CAIP-2 ("${OLD_NAMES[network]}").`));
+  else if (LOOKALIKE[network]) out.push(f('fix', 'network_name', `${p}: network "${network}" is not an x402 network id; buyers that match CAIP-2 skip this option. For ${KNOWN_USDC[LOOKALIKE[network]]?.label ?? 'this network'} use "${LOOKALIKE[network]}".`));
   const known = KNOWN_USDC[network];
   if (!network) out.push(f('fix', 'network_missing', `${p}: network is missing.`));
-  else if (!known && !OLD_NAMES[network]) out.push(f('note', 'network_other', `${p}: network ${network} is not Solana or Base; buyers limited to those skip this option.`));
+  else if (!known && !OLD_NAMES[network] && !LOOKALIKE[network]) out.push(f('note', 'network_other', `${p}: network ${network} is not Solana or Base; buyers limited to those skip this option.`));
   const asset = typeof r.asset === 'string' ? r.asset : '';
   const isUsdc = known && (network.startsWith('eip155:') ? asset.toLowerCase() === known.usdc : asset === known.usdc);
   if (!asset) out.push(f('fix', 'asset_missing', `${p}: asset is missing.`));

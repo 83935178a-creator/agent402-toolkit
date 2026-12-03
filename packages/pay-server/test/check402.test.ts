@@ -35,6 +35,12 @@ describe('inspect402', () => {
     for (const x of ['fix:amount_zero', 'fix:amount_format', 'fix:fee_payer', 'fix:eip712_domain', 'fix:network_name', 'fix:scheme', 'fix:payto_format']) expect(c).toContain(x);
     expect(codes(answer(pr({ accepts: [] })))).toContain('fix:accepts_empty');
     expect(codes(answer(pr({ accepts: [sol({ network: 'eip155:137' })] })))).toContain('note:network_other');
+    // Look-alike names (seen on a public x402 test bench): a fix that names the CAIP-2 id, not a note
+    const la = answer(pr({ accepts: [sol({ network: 'solana-mainnet' })] }));
+    expect(codes(la)).toContain('fix:network_name');
+    expect(codes(la)).not.toContain('note:network_other');
+    expect(JSON.stringify(inspect402(la, URL0))).toContain('solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp');
+    expect(JSON.stringify(inspect402(answer(pr({ accepts: [sol({ network: 'base-mainnet' })] })), URL0))).toContain('eip155:8453');
   });
   it('reads the non-v2 shapes', () => {
     expect(codes(answer(null, { body: JSON.stringify({ x402Version: 1, accepts: [{}] }) }))).toEqual(['fix:v1_body_only']);
