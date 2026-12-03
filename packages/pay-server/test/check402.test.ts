@@ -30,6 +30,16 @@ describe('inspect402', () => {
     expect(codes(answer(pr({ resource: { url: 'http://seller.example/paid', description: 'x', mimeType: 'application/json' } })))).toContain('fix:resource_url_http');
     expect(codes(answer(pr({ resource: { url: 'https://other.example/paid', description: 'x', mimeType: 'application/json' } })))).toContain('note:resource_url_host');
   });
+  it('notes a Solana option that allows version-1 settlement transactions (queue 348)', () => {
+    const fp = '2wKupLR9q6wXYppw8Gr2NvCxKnLcwqiYrNjwH1W8Fm7Z';
+    const v01 = inspect402(answer(pr({ accepts: [sol({ extra: { feePayer: fp, transactionVersions: [0, 1] } }), base()] })), URL0);
+    expect(v01.filter((x) => x.code === 'tx_version_1').map((x) => `${x.level}:${x.message.slice(0, 11)}`)).toEqual(['note:accepts[0]:']);
+    expect(v01.find((x) => x.code === 'tx_version_1')!.message).toMatch(/maxSupportedTransactionVersion: 1/);
+    expect(v01.filter((x) => x.level === 'fix')).toEqual([]);
+    expect(codes(answer(pr({ accepts: [sol({ extra: { feePayer: fp, transactionVersions: [0] } })] })))).not.toContain('note:tx_version_1');
+    expect(codes(answer(pr()))).not.toContain('note:tx_version_1');
+    expect(codes(answer(pr({ accepts: [base({ extra: { name: 'USD Coin', version: '2', transactionVersions: [0, 1] } })] })))).not.toContain('note:tx_version_1');
+  });
   it('flags option problems', () => {
     const c = codes(answer(pr({ accepts: [sol({ amount: '0' }), sol({ amount: '0.01' }), sol({ extra: {} }), base({ extra: {} }), sol({ network: 'solana' }), sol({ scheme: 'upto' }), sol({ payTo: '0xabc' })] })));
     for (const x of ['fix:amount_zero', 'fix:amount_format', 'fix:fee_payer', 'fix:eip712_domain', 'fix:network_name', 'fix:scheme', 'fix:payto_format']) expect(c).toContain(x);

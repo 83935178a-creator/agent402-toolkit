@@ -65,6 +65,7 @@ function checkOption(r: Record<string, unknown>, i: number): Finding[] {
   if (typeof r.maxTimeoutSeconds !== 'number' || r.maxTimeoutSeconds <= 0) out.push(f('note', 'timeout', `${p}: maxTimeoutSeconds is missing or not positive.`));
   const extra = isObj(r.extra) ? r.extra : {};
   if (network.startsWith('solana:') && typeof extra.feePayer !== 'string') out.push(f('fix', 'fee_payer', `${p}: extra.feePayer is missing; Solana "exact" buyers need the facilitator's fee payer address.`));
+  if (network.startsWith('solana:') && Array.isArray(extra.transactionVersions) && extra.transactionVersions.includes(1)) out.push(f('note', 'tx_version_1', `${p}: extra.transactionVersions includes 1, so buyers may settle this option as a version-1 Solana transaction. Code that reads your settlements with getTransaction must pass maxSupportedTransactionVersion: 1 (with 0 the RPC answers error -32015).`));
   if (network.startsWith('eip155:') && (typeof extra.name !== 'string' || typeof extra.version !== 'string')) out.push(f('fix', 'eip712_domain', `${p}: extra.name and extra.version (the token's EIP-712 domain, "USD Coin" / "2" for Base USDC) are missing.`));
   if (network.startsWith('eip155:') && extra.assetTransferMethod === 'permit2') out.push(f('note', 'permit2', `${p}: asks for Permit2 (extra.assetTransferMethod "permit2"). Buyers that sign only EIP-3009 transferWithAuthorization skip this option; USDC on Base supports EIP-3009.`));
   return out;
