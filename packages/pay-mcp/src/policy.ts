@@ -293,6 +293,12 @@ export function evaluate(p: PayPolicy, r: PaymentRequirements, usage: DayUsage, 
     else if (!p.allowedAssets.includes(asset)) reasons.push(`asset_not_allowed: ${asset} (X402_ALLOWED_ASSETS)${asset === 'A402' ? ' — A402 (v1) is deprecated; use PREQ' : ''}`);
     if (!p.trustedPayTo.length) reasons.push('pay_to_not_trusted: trusted recipient list is empty (X402_TRUSTED_PAY_TO)');
     else if (!p.trustedPayTo.includes(r.payTo)) reasons.push(`pay_to_not_trusted: ${r.payTo}`);
+    // Solana exact with extra.splits (@x402/svm 2.33+): payTo gets only the remainder and the splits are payment terms.
+    // This client builds one transfer of the full amount to payTo, so it refuses before signing instead of a vague settle error.
+    const splits = (r.extra as Record<string, unknown> | undefined)?.splits;
+    if (splits !== undefined && splits !== null && !(Array.isArray(splits) && splits.length === 0)) {
+      reasons.push(`unsupported_splits: ${Array.isArray(splits) ? `${splits.length} split recipient${splits.length === 1 ? '' : 's'}` : 'extra.splits is not a list'} (this client pays the full amount to payTo only)`);
+    }
   }
   let amount: bigint;
   try { amount = BigInt(r.amount); } catch { amount = -1n; }

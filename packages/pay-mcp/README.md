@@ -67,6 +67,7 @@ A refused `x402_fetch` or `x402_quote` result carries `reasons`. Each reason sta
 | `wrong_network` | the option is for a network this server does not pay on |
 | `asset_not_allowed` | the asset is not in `X402_ALLOWED_ASSETS`, or is an unknown token |
 | `unsupported_transfer_method` | Base option that does not use EIP-3009 |
+| `unsupported_splits` | Solana option with `extra.splits` (several recipients); this client pays the full amount to `payTo` only, so it stops before signing |
 | `eip712_domain_mismatch` | Base option whose `extra.name` / `extra.version` are not the USDC values |
 | `timeout_too_long` | Base option whose `maxTimeoutSeconds` is outside 1..3600 |
 | `pay_to_not_trusted` | the recipient is not in `X402_TRUSTED_PAY_TO` (or the list is empty) |

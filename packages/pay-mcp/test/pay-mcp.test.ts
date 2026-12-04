@@ -427,6 +427,23 @@ describe('PREQ switch: empty mint is an error, A402 (v1) only when enabled expli
     expect(bad.ok).toBe(false);
     expect(bad.reasons).toContain('invalid_amount');
   });
+  it('Solana extra.splits (x402 svm 2.33+) is refused before signing; no splits or an empty list changes nothing (queue 389)', () => {
+    const p = policyFromEnv(BASE);
+    const u = { count: 0, usd: 0, preq: 0n, a402: 0n };
+    const plain = evaluate(p, req(), u);
+    expect(plain.ok).toBe(true);
+    const sans = (e: ReturnType<typeof evaluate>) => ({ ...e, requirement: undefined });
+    expect(sans(evaluate(p, req({ extra: { feePayer: 'FEE', name: 'USDC', decimals: 6, splits: [] } }), u))).toEqual(sans(plain));
+    expect(sans(evaluate(p, req({ extra: { feePayer: 'FEE', splits: null } }), u))).toEqual(sans(plain));
+    const two = evaluate(p, req({ extra: { feePayer: pk(), splits: [{ payTo: pk(), amount: '100' }, { payTo: pk(), amount: '50' }] } }), u);
+    expect(two.ok).toBe(false);
+    expect(two.reasons).toContain('unsupported_splits: 2 split recipients (this client pays the full amount to payTo only)');
+    const one = evaluate(p, req({ extra: { splits: [{ payTo: TRUSTED, amount: '1' }] } }), u);
+    expect(one.reasons).toContain('unsupported_splits: 1 split recipient (this client pays the full amount to payTo only)');
+    const odd = evaluate(p, req({ extra: { splits: 'x' } }), u);
+    expect(odd.ok).toBe(false);
+    expect(odd.reasons).toContain('unsupported_splits: extra.splits is not a list (this client pays the full amount to payTo only)');
+  });
   it('an empty mint matches no payment requirement (an empty asset string is not treated as PREQ)', () => {
     const p = policyFromEnv(BASE);
     expect(symbolOf(p, '')).toBeNull();
