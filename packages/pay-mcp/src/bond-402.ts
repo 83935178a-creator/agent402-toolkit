@@ -14,13 +14,20 @@ export interface BondClaim {
   asset: { symbol: string; mint: string }; maxCover: bigint; network: string;
 }
 
-/** Parse `extensions.bond` (version 1, scheme agent402-bond-v2). Returns null when absent, or the reasons it is unusable. */
+const SPEC_FIELDS = ['network', 'bondProgram', 'seller', 'bondAccount', 'asset', 'maxCover'] as const;
+
+/**
+ * Parse `extensions.bond`. Two forms are read: the spec form (`extensions.bond.info`, draft x402 specs/extensions/bond.md,
+ * same rules as reference/bond-extension) and the flat form (version 1, scheme agent402-bond-v2) that pay-server writes.
+ * Both give the same BondClaim, which is still checked on chain by verifyBondClaim. Returns null when absent, or the reasons it is unusable.
+ */
 export function parseBondClaim(extensions: unknown): { claim: BondClaim } | { invalid: string[] } | null {
   if (!extensions || typeof extensions !== 'object') return null;
   const b = (extensions as Record<string, unknown>).bond;
   if (b === undefined) return null;
-  if (!b || typeof b !== 'object') return { invalid: ['bond extension is not an object'] };
+  if (!b || typeof b !== 'object' || Array.isArray(b)) return { invalid: ['bond extension is not an object'] };
   const o = b as Record<string, unknown>;
+  if ('info' in o) return parseSpecInfo(o.info);
   const bad: string[] = [];
   if (o.version !== 1) bad.push('unsupported bond extension version');
   if (o.scheme !== 'agent402-bond-v2') bad.push('unsupported bond scheme');
@@ -31,6 +38,21 @@ export function parseBondClaim(extensions: unknown): { claim: BondClaim } | { in
   if (typeof o.maxCover !== 'string' || !DEC.test(o.maxCover)) bad.push('bond maxCover is not a positive integer string');
   if (bad.length) return { invalid: bad };
   return { claim: { program: o.program as string, seller: o.seller as string, bondAccount: o.bondAccount as string, asset: { symbol: asset!.symbol as string, mint: asset!.mint as string }, maxCover: BigInt(o.maxCover as string), network: o.network as string } };
+}
+
+/** Spec form: `extensions.bond.info` with network, bondProgram, seller, bondAccount, asset (mint) and maxCover, all strings. */
+function parseSpecInfo(info: unknown): { claim: BondClaim } | { invalid: string[] } {
+  if (!info || typeof info !== 'object' || Array.isArray(info)) return { invalid: ['bond info is not an object'] };
+  const i = info as Record<string, unknown>;
+  const bad: string[] = [];
+  for (const k of SPEC_FIELDS) if (typeof i[k] !== 'string') bad.push(`bond info.${k} is missing or not a string`);
+  if (bad.length) return { invalid: bad };
+  if (!DEC.test(i.maxCover as string)) bad.push('bond maxCover is not a positive integer string');
+  if (i.network !== SOLANA_MAINNET_CAIP2) bad.push('bond is not on Solana mainnet');
+  for (const k of ['bondProgram', 'seller', 'bondAccount', 'asset'] as const) if (!B58.test(i[k] as string)) bad.push(`bond ${k} is not a base58 address`);
+  if (bad.length) return { invalid: bad };
+  // The spec form names the asset by mint only; the USD value is decided by mint in verifyBondClaim (USDC only)
+  return { claim: { program: i.bondProgram as string, seller: i.seller as string, bondAccount: i.bondAccount as string, asset: { symbol: 'unknown', mint: i.asset as string }, maxCover: BigInt(i.maxCover as string), network: i.network as string } };
 }
 
 export interface BondCheck {
