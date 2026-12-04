@@ -1,6 +1,6 @@
 // Build the npm packages into out/npm/<package> with tsc (pay-mcp is then bundled with esbuild — bundlePayMcp below). Does not publish (the release workflow or a human does).
 // Usage: npx tsx scripts/prepare-npm.ts   then, in each folder: npm pack --dry-run
-// Seven packages (pay-mcp-evm is the Base add-on, built by makeEvmAddon): @agent402-dev/check-engine, check-mcp (depends on the engine), pay-server, pay-mcp, bond-client, bond-seller-mcp (depends on pay-server). Each README is packages/<p>/README.md as is (same file on GitHub and npm).
+// Nine packages (pay-mcp-evm is the Base add-on, built by makeEvmAddon; ai-sdk-tools and langchain-tools are the framework tools): @agent402-dev/check-engine, check-mcp (depends on the engine), pay-server, pay-mcp, bond-client, bond-seller-mcp (depends on pay-server). Each README is packages/<p>/README.md as is (same file on GitHub and npm).
 import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { builtinModules } from 'node:module';
@@ -150,6 +150,34 @@ make('pay-server', {
   // ./bond (seller helpers) uses bond-client
   dependencies: deps('pay-server', { '@agent402-dev/bond-client': `^${versionOf('bond-client')}` }),
 }, ['bond-client']);
+
+// Framework tools (approvals 142 and 149): new packages, so their FIRST version is published by hand by the maintainer
+// (npm trusted publishing needs the package to exist). They are built and smoke-checked here; release.yml stages them only
+// after that first publish (docs/npm/framework-tools-0.1.0.md).
+const peersOf = (p: string) => (JSON.parse(readFileSync(`packages/${p}/package.json`, 'utf8')) as { peerDependencies?: Record<string, string>; peerDependenciesMeta?: Record<string, unknown> });
+const onlyIndex = { '.': { types: './dist/index.d.ts', default: './dist/index.js' } };
+make('ai-sdk-tools', {
+  name: '@agent402-dev/ai-sdk-tools',
+  description: "AI SDK tool that checks an x402 endpoint's 402 answer before an agent pays: format, price, network, payTo and resource URL. Read only, nothing is signed or paid.",
+  keywords: ['x402', 'ai-sdk', 'vercel-ai-sdk', 'tool', 'agent', 'http-402', 'payments'],
+  main: './dist/index.js',
+  types: './dist/index.d.ts',
+  exports: onlyIndex,
+  dependencies: deps('ai-sdk-tools', { '@agent402-dev/pay-server': `^${versionOf('pay-server')}` }),
+  peerDependencies: peersOf('ai-sdk-tools').peerDependencies,
+  peerDependenciesMeta: peersOf('ai-sdk-tools').peerDependenciesMeta,
+}, ['bond-client', 'pay-server']);
+
+make('langchain-tools', {
+  name: '@agent402-dev/langchain-tools',
+  description: "LangChain.js tool that checks an x402 endpoint's 402 answer before an agent pays: format, price, network, payTo and resource URL. Read only, nothing is signed or paid.",
+  keywords: ['x402', 'langchain', 'langchainjs', 'tool', 'agent', 'http-402', 'payments'],
+  main: './dist/index.js',
+  types: './dist/index.d.ts',
+  exports: onlyIndex,
+  dependencies: deps('langchain-tools', { '@agent402-dev/ai-sdk-tools': `^${versionOf('ai-sdk-tools')}` }),
+  peerDependencies: peersOf('langchain-tools').peerDependencies,
+}, ['bond-client', 'pay-server', 'ai-sdk-tools']);
 
 make('pay-mcp', {
   name: '@agent402-dev/pay-mcp',
