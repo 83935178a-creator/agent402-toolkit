@@ -53,7 +53,7 @@ describe('inspect402', () => {
     expect(JSON.stringify(inspect402(answer(pr({ accepts: [sol({ network: 'base-mainnet' })] })), URL0))).toContain('eip155:8453');
   });
   it('reads the non-v2 shapes', () => {
-    expect(codes(answer(null, { body: JSON.stringify({ x402Version: 1, accepts: [{}] }) }))).toEqual(['fix:v1_body_only']);
+    expect(codes(answer(null, { body: JSON.stringify({ x402Version: 1, accepts: [{}] }) }))).toEqual(['note:v1_body_only']);
     expect(codes(answer(null, { header: (n) => (n === 'www-authenticate' ? 'Payment id="1"' : null) }))).toEqual(['note:mpp']);
     expect(codes(answer(null))).toEqual(['fix:header_missing']);
     expect(codes({ status: 402, header: (n) => (n === 'payment-required' ? '%%%' : null), body: '' })).toEqual(['fix:header_undecodable']);
@@ -62,6 +62,9 @@ describe('inspect402', () => {
   it('discovery and description notes', () => {
     expect(codes(answer(pr()))).toContain('note:discovery_missing');
     expect(codes(answer(pr({ resource: { url: URL0, description: 'x'.repeat(501), mimeType: 'a' } })))).toContain('fix:description_too_long');
+    // counted in Unicode code points (x402 issue #2993): 300 emoji = 600 UTF-16 units but 300 code points
+    expect(codes(answer(pr({ resource: { url: URL0, description: '\u{1F600}'.repeat(300), mimeType: 'a' } })))).not.toContain('fix:description_too_long');
+    expect(codes(answer(pr({ resource: { url: URL0, description: '\u{1F600}'.repeat(501), mimeType: 'a' } })))).toContain('fix:description_too_long');
     expect(codes(answer(pr({ extensions: { bazaar: { info: { input: { type: 'http', method: 'GET' } }, schema: {} } } })))).toContain('ok:discovery');
   });
 });

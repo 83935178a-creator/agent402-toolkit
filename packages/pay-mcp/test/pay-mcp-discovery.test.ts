@@ -91,6 +91,7 @@ describe('x402_quote discovery summary', () => {
   it('notes what catalogs reject: long or missing description, SVG or http icon, bazaar without input or schema', () => {
     expect(DISCOVERY_DESCRIPTION_MAX).toBe(500);
     expect(discoverySummary({ resource: { description: 'x'.repeat(501) } }).notes).toEqual(['description_too_long']);
+    expect(discoverySummary({ resource: { description: '\u{1F600}'.repeat(300) } }).descriptionLength).toBe(300);
     expect(discoverySummary({ resource: { description: 'x'.repeat(500) } }).notes).toEqual([]);
     expect(discoverySummary({}).notes).toEqual(['no_description']);
     expect(discoverySummary({ resource: { description: 'd', iconUrl: 'https://a.test/i.svg' } })).toMatchObject({ iconFormat: 'svg', notes: ['icon_format_not_accepted'] });

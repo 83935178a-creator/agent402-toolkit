@@ -84,7 +84,7 @@ export function inspect402(a: Answer, requestUrl: string): Finding[] {
   let bodyJson: Record<string, unknown> | null = null;
   try { const j = JSON.parse(a.body); if (isObj(j)) bodyJson = j; } catch { /* not JSON */ }
   if (!header) {
-    if (bodyJson && bodyJson.x402Version === 1 && Array.isArray(bodyJson.accepts)) out.push(f('fix', 'v1_body_only', 'The payment details are only in the JSON body (x402 v1). x402 v2 buyers read the PAYMENT-REQUIRED header; send both while v1 clients remain.'));
+    if (bodyJson && bodyJson.x402Version === 1 && Array.isArray(bodyJson.accepts)) out.push(f('note', 'v1_body_only', 'The payment details are only in the JSON body (x402 v1, no PAYMENT-REQUIRED header). The official @x402/core client (2.31) still reads this body; buyers that read only the v2 header do not. Add a PAYMENT-REQUIRED header only together with accepting the v2 PAYMENT-SIGNATURE header: with the header present, v2 clients pay in v2 form.'));
     else if (/^\s*payment\b/i.test(a.header('www-authenticate') ?? '')) out.push(f('note', 'mpp', 'This 402 uses WWW-Authenticate: Payment (Machine Payments Protocol), not x402. x402 buyers need a PAYMENT-REQUIRED header.'));
     else out.push(f('fix', 'header_missing', 'HTTP 402 without a PAYMENT-REQUIRED header.'));
     return out;
@@ -137,7 +137,7 @@ export function inspect402(a: Answer, requestUrl: string): Finding[] {
   }
   const desc = res && typeof res.description === 'string' ? res.description.trim() : '';
   if (!desc) out.push(f('note', 'description_missing', 'resource.description is empty; discovery catalogs and agents use it to decide.'));
-  else if (desc.length > DESCRIPTION_MAX) out.push(f('fix', 'description_too_long', `resource.description is ${desc.length} characters; discovery catalogs accept at most ${DESCRIPTION_MAX}.`));
+  else if ([...desc].length > DESCRIPTION_MAX) out.push(f('fix', 'description_too_long', `resource.description is ${[...desc].length} characters (Unicode code points). Payments for resources with longer descriptions than about ${DESCRIPTION_MAX} have been refused by the CDP facilitator without a clear error (x402 issue #2993); keep it at ${DESCRIPTION_MAX} or fewer.`));
   if (res && typeof res.mimeType !== 'string') out.push(f('note', 'mime_missing', 'resource.mimeType is missing.'));
   if (res && typeof res.iconUrl === 'string') {
     try {

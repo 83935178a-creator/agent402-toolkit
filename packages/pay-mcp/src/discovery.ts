@@ -2,15 +2,15 @@
 // Read only and shape only: lengths, presence and formats. The seller's own text is never repeated (it is data, not instructions),
 // and nothing here affects the payment rules, the chosen option or the quote.
 
-/** Longest description discovery catalogs accept */
+/** Longest resource.description to send, in Unicode code points (longer ones have been refused at payment by the CDP facilitator, x402 issue #2993) */
 export const DISCOVERY_DESCRIPTION_MAX = 500;
 
 export interface DiscoverySummary {
   /** extensions.bazaar is present */
   bazaar: boolean;
-  /** resource.description length in characters (0 when missing) */
+  /** resource.description length in Unicode code points (0 when missing) */
   descriptionLength: number;
-  /** Within the length discovery catalogs accept */
+  /** At most DISCOVERY_DESCRIPTION_MAX code points */
   descriptionWithinLimit: boolean;
   inputExample: boolean;
   /** Request method the input example declares (GET = query parameters, POST = body); null when missing or another value */
@@ -56,8 +56,8 @@ export function discoverySummary(pr: { resource?: unknown; extensions?: unknown 
   }
   const s: DiscoverySummary = {
     bazaar: bz !== null,
-    descriptionLength: desc.length,
-    descriptionWithinLimit: desc.length > 0 && desc.length <= DISCOVERY_DESCRIPTION_MAX,
+    descriptionLength: [...desc].length,
+    descriptionWithinLimit: [...desc].length > 0 && [...desc].length <= DISCOVERY_DESCRIPTION_MAX,
     inputExample: !!info && isObj(info.input),
     inputMethod: info && isObj(info.input) && (info.input.method === 'GET' || info.input.method === 'POST') ? info.input.method : null,
     outputExample: !!info && info.output !== undefined,
@@ -68,8 +68,8 @@ export function discoverySummary(pr: { resource?: unknown; extensions?: unknown 
     paymentIdentifier: paymentIdentifierOf(pr.extensions),
     notes: [],
   };
-  if (desc.length === 0) s.notes.push('no_description');
-  else if (desc.length > DISCOVERY_DESCRIPTION_MAX) s.notes.push('description_too_long');
+  if ([...desc].length === 0) s.notes.push('no_description');
+  else if ([...desc].length > DISCOVERY_DESCRIPTION_MAX) s.notes.push('description_too_long');
   if (bz && !s.inputExample) s.notes.push('bazaar_without_input_example');
   if (bz && !s.schema) s.notes.push('bazaar_without_schema');
   if (iconFormat === 'svg' || iconFormat === 'other') s.notes.push('icon_format_not_accepted');

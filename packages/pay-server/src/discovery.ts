@@ -4,7 +4,7 @@
 // Discovery catalogs index a route only after real settlements through a facilitator that supports the extension;
 // this module only describes the route. It does not change prices, limits, payTo or any payment check.
 
-/** Longest description discovery catalogs accept (longer ones are refused at verify/settle) */
+/** Longest resource.description, in Unicode code points (longer ones have been refused at verify/settle by the CDP facilitator, x402 issue #2993) */
 export const DISCOVERY_DESCRIPTION_MAX = 500;
 
 /** The `extensions.bazaar` declaration: example input, optional output example, and the JSON Schema they follow */
@@ -73,7 +73,7 @@ export function discoveryProblems(description: string | undefined, d: DiscoveryC
   const p: string[] = [];
   const desc = (description ?? '').trim();
   if (!desc) p.push('discovery needs resource.description (what the route does and when it is useful)');
-  if (desc.length > DISCOVERY_DESCRIPTION_MAX) p.push(`description is ${desc.length} characters; discovery allows ${DISCOVERY_DESCRIPTION_MAX}`);
+  if ([...desc].length > DISCOVERY_DESCRIPTION_MAX) p.push(`description is ${[...desc].length} characters (Unicode code points); keep it at ${DISCOVERY_DESCRIPTION_MAX} or fewer (longer ones have been refused at payment, x402 issue #2993)`);
   const texts = [desc, JSON.stringify(d.bazaar ?? {})];
   for (const re of INSTRUCTION_LIKE) if (texts.some((t) => re.test(t))) p.push(`metadata reads like an instruction to an agent (${re.source}); describe the route instead`);
   const b = d.bazaar as Partial<BazaarDeclaration> | undefined;
