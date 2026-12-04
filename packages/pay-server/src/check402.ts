@@ -49,10 +49,12 @@ function usdcText(amount: string): string {
   return `${whole}${frac ? '.' + frac : ''} USDC`;
 }
 
-function checkOption(r: Record<string, unknown>, i: number): Finding[] {
+function checkOption(r: Record<string, unknown>, i: number, v1 = false): Finding[] {
   const out: Finding[] = [];
   const p = `accepts[${i}]`;
-  const network = typeof r.network === 'string' ? r.network : '';
+  const rawNetwork = typeof r.network === 'string' ? r.network : '';
+  // inside an x402 v1 object a v1 name ("base", "solana") is right: check the rest as its CAIP-2 network
+  const network = v1 && OLD_NAMES[rawNetwork] ? OLD_NAMES[rawNetwork]! : rawNetwork;
   if (r.scheme !== 'exact') out.push(f('fix', 'scheme', `${p}: scheme is ${JSON.stringify(r.scheme ?? null)}; buyer tools pay the "exact" scheme.`));
   if (OLD_NAMES[network]) out.push(f('fix', 'network_name', `${p}: network "${network}" is a v1 name; x402 v2 uses CAIP-2 ("${OLD_NAMES[network]}").`));
   else if (LOOKALIKE[network]) out.push(f('fix', 'network_name', `${p}: network "${network}" is not an x402 network id; buyers that match CAIP-2 skip this option. For ${KNOWN_USDC[LOOKALIKE[network]]?.label ?? 'this network'} use "${LOOKALIKE[network]}".`));
@@ -64,7 +66,7 @@ function checkOption(r: Record<string, unknown>, i: number): Finding[] {
   if (!asset) out.push(f('fix', 'asset_missing', `${p}: asset is missing.`));
   else if (known && !isUsdc) out.push(f('note', 'asset_not_usdc', `${p}: asset is not USDC on ${known.label}; most buyers allow only USDC by default.`));
   const amount = typeof r.amount === 'string' ? r.amount : typeof r.maxAmountRequired === 'string' ? r.maxAmountRequired : '';
-  if (typeof r.amount !== 'string' && typeof r.maxAmountRequired === 'string') out.push(f('fix', 'amount_field', `${p}: price is in maxAmountRequired (v1); x402 v2 uses "amount".`));
+  if (!v1 && typeof r.amount !== 'string' && typeof r.maxAmountRequired === 'string') out.push(f('fix', 'amount_field', `${p}: price is in maxAmountRequired (v1); x402 v2 uses "amount".`));
   if (!/^\d+$/.test(amount)) out.push(f('fix', 'amount_format', `${p}: amount must be a whole number string in the smallest unit (1 USDC = "1000000").`));
   else if (BigInt(amount) === 0n) out.push(f('fix', 'amount_zero', `${p}: amount is 0; buyers refuse a zero price.`));
   else if (isUsdc) out.push(f('ok', 'price', `${p}: ${known!.label}, ${usdcText(amount)} (amount "${amount}").`));
@@ -110,10 +112,14 @@ export function inspect402(a: Answer, requestUrl: string): Finding[] {
     const over = line > AIOHTTP_LINE_MAX ? ` This header line is ${line} bytes, over that limit.` : '';
     out.push(f('note', 'header_large', `PAYMENT-REQUIRED header is ${header.length} bytes. Python aiohttp refuses a header line over ${AIOHTTP_LINE_MAX} bytes (name included) by default, and Node.js fetch refuses responses whose headers add up to more than ${NODE_HEADERS_MAX} bytes (UND_ERR_HEADERS_OVERFLOW), so buyers on those clients can fail before they read the 402.${over} Fewer accepts options or a shorter description and extensions keep it small.`));
   }
-  if (pr.x402Version !== 2) out.push(f('fix', 'version', `x402Version is ${JSON.stringify(pr.x402Version ?? null)}; the header format is x402 v2.`));
+  // An x402 v1 object in the PAYMENT-REQUIRED header: the official @x402/core client (2.31) decodes it, pays in v1 form
+  // (X-PAYMENT header), so v1 field names are right here — a note, not fixes (queue 404, same reasoning as v1_body_only)
+  const v1 = pr.x402Version === 1;
+  if (v1) out.push(f('note', 'v1_header', 'PAYMENT-REQUIRED carries an x402 v1 object (x402Version 1, maxAmountRequired, v1 network names). The official @x402/core client (2.31) reads it and pays in v1 form with the X-PAYMENT header; buyers that pay only x402 v2 skip it. Move to the v2 object only together with accepting the v2 PAYMENT-SIGNATURE header.'));
+  else if (pr.x402Version !== 2) out.push(f('fix', 'version', `x402Version is ${JSON.stringify(pr.x402Version ?? null)}; the header format is x402 v2.`));
   const accepts = Array.isArray(pr.accepts) ? (pr.accepts as unknown[]).filter(isObj) : [];
   if (!accepts.length) out.push(f('fix', 'accepts_empty', 'accepts is empty: there is nothing a buyer can pay.'));
-  accepts.forEach((r, i) => out.push(...checkOption(r, i)));
+  accepts.forEach((r, i) => out.push(...checkOption(r, i, v1)));
   // A $0 option next to a sign-in-with-x challenge is a wallet sign-in gate (a free route that asks who you are), not a price
   if (isObj(pr.extensions) && isObj(pr.extensions['sign-in-with-x'])) {
     for (let k = 0; k < out.length; k++) {

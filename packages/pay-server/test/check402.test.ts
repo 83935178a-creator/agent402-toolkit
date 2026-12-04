@@ -40,6 +40,21 @@ describe('inspect402', () => {
     expect(codes(answer(pr()))).not.toContain('note:tx_version_1');
     expect(codes(answer(pr({ accepts: [base({ extra: { name: 'USD Coin', version: '2', transactionVersions: [0, 1] } })] })))).not.toContain('note:tx_version_1');
   });
+  it('an x402 v1 object in the PAYMENT-REQUIRED header is a note, not version/amount/network fixes (queue 404)', () => {
+    // Shape seen 2026-12-05 on a live seller: the official @x402/core 2.31 client decodes it and pays with X-PAYMENT (v1)
+    const v1opt = { scheme: 'exact', network: 'base', maxAmountRequired: '750000', resource: URL0, description: 'x', mimeType: 'application/json', payTo: '0x' + 'ab'.repeat(20), maxTimeoutSeconds: 120, asset: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', extra: { name: 'USD Coin', version: '2' } };
+    const c = codes(answer({ x402Version: 1, accepts: [v1opt] }));
+    expect(c).toContain('note:v1_header');
+    for (const x of ['fix:version', 'fix:amount_field', 'fix:network_name']) expect(c).not.toContain(x);
+    expect(c.filter((x) => x.startsWith('fix:'))).toEqual([]);
+    // the rest is still checked against the CAIP-2 network: a missing EIP-712 domain stays a fix
+    expect(codes(answer({ x402Version: 1, accepts: [{ ...v1opt, extra: {} }] }))).toContain('fix:eip712_domain');
+    expect(codes(answer({ x402Version: 1, accepts: [{ ...v1opt, network: 'solana', asset: USDC, payTo: '11111111111111111111111111111111', extra: {} }] }))).toContain('fix:fee_payer');
+    // a v2 object with v1 field names keeps the fixes; an unknown version keeps fix:version
+    const v2bad = codes(answer(pr({ accepts: [{ ...v1opt }] })));
+    for (const x of ['fix:amount_field', 'fix:network_name']) expect(v2bad).toContain(x);
+    expect(codes(answer(pr({ x402Version: 3 })))).toContain('fix:version');
+  });
   it('flags option problems', () => {
     const c = codes(answer(pr({ accepts: [sol({ amount: '0' }), sol({ amount: '0.01' }), sol({ extra: {} }), base({ extra: {} }), sol({ network: 'solana' }), sol({ scheme: 'upto' }), sol({ payTo: '0xabc' })] })));
     for (const x of ['fix:amount_zero', 'fix:amount_format', 'fix:fee_payer', 'fix:eip712_domain', 'fix:network_name', 'fix:scheme', 'fix:payto_format']) expect(c).toContain(x);
