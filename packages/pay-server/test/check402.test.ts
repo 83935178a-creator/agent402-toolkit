@@ -56,7 +56,7 @@ describe('inspect402', () => {
     expect(codes(answer(pr({ x402Version: 3 })))).toContain('fix:version');
   });
   it('flags option problems', () => {
-    const c = codes(answer(pr({ accepts: [sol({ amount: '0' }), sol({ amount: '0.01' }), sol({ extra: {} }), base({ extra: {} }), sol({ network: 'solana' }), sol({ scheme: 'upto' }), sol({ payTo: '0xabc' })] })));
+    const c = codes(answer(pr({ accepts: [sol({ amount: '0' }), sol({ amount: '0.01' }), sol({ extra: {} }), base({ extra: {} }), sol({ network: 'solana' }), sol({ scheme: 'flat' }), sol({ payTo: '0xabc' })] })));
     for (const x of ['fix:amount_zero', 'fix:amount_format', 'fix:fee_payer', 'fix:eip712_domain', 'fix:network_name', 'fix:scheme', 'fix:payto_format']) expect(c).toContain(x);
     expect(codes(answer(pr({ accepts: [] })))).toContain('fix:accepts_empty');
     expect(codes(answer(pr({ accepts: [sol({ network: 'eip155:137' })] })))).toContain('note:network_other');
@@ -375,5 +375,31 @@ describe('check --discovery compares the listed price with the 402 amount (queue
     expect(r.usdcAmounts).toEqual(['2000']);
     expect(r.findings).toEqual(await check402Url(URL0, {}, fake));
     expect((await check402UrlWithPrices('http://seller.example/paid', {}, fake))).toEqual({ findings: [expect.objectContaining({ code: 'url_http' })], usdcAmounts: [] });
+  });
+});
+
+describe('check402 upto and permit2 (queue 405, @x402/evm and @x402/svm 2.31 sources)', () => {
+  const fac = '0x8CDA367232d78c067116e3260da881d2da8ffa39';
+  it('EVM upto with facilitatorAddress is a note, and needs no token EIP-712 domain', () => {
+    const c = codes(answer(pr({ accepts: [base({ scheme: 'upto', extra: { assetTransferMethod: 'permit2', facilitatorAddress: fac } })] })));
+    expect(c).toContain('note:scheme_upto');
+    for (const x of ['fix:scheme', 'fix:eip712_domain', 'fix:upto_facilitator']) expect(c).not.toContain(x);
+  });
+  it('EVM upto without facilitatorAddress is a fix', () => {
+    expect(codes(answer(pr({ accepts: [base({ scheme: 'upto', extra: { name: 'USD Coin', version: '2' } })] })))).toContain('fix:upto_facilitator');
+  });
+  it('exact with permit2 needs no token EIP-712 domain; exact EIP-3009 still does', () => {
+    expect(codes(answer(pr({ accepts: [base({ extra: { assetTransferMethod: 'permit2' } })] })))).not.toContain('fix:eip712_domain');
+    expect(codes(answer(pr({ accepts: [base({ extra: {} })] })))).toContain('fix:eip712_domain');
+  });
+  it('Solana upto needs feePayer, receiverAuthorizer and withdrawDelay', () => {
+    const ok = codes(answer(pr({ accepts: [sol({ scheme: 'upto', extra: { feePayer: '2wKupLR9q6wXYppw8Gr2NvWxKBUqm4PPJKkQfoxHDBg4', receiverAuthorizer: '2wKupLR9q6wXYppw8Gr2NvWxKBUqm4PPJKkQfoxHDBg4', withdrawDelay: 600 } })] })));
+    expect(ok).toContain('note:scheme_upto');
+    expect(ok).not.toContain('fix:upto_svm_extra');
+    const bad = codes(answer(pr({ accepts: [sol({ scheme: 'upto', extra: { feePayer: '2wKupLR9q6wXYppw8Gr2NvWxKBUqm4PPJKkQfoxHDBg4', withdrawDelay: 0 } })] })));
+    expect(bad).toContain('fix:upto_svm_extra');
+  });
+  it('an unknown scheme is still a fix', () => {
+    expect(codes(answer(pr({ accepts: [base({ scheme: 'stream' })] })))).toContain('fix:scheme');
   });
 });

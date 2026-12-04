@@ -55,7 +55,11 @@ function checkOption(r: Record<string, unknown>, i: number, v1 = false): Finding
   const rawNetwork = typeof r.network === 'string' ? r.network : '';
   // inside an x402 v1 object a v1 name ("base", "solana") is right: check the rest as its CAIP-2 network
   const network = v1 && OLD_NAMES[rawNetwork] ? OLD_NAMES[rawNetwork]! : rawNetwork;
-  if (r.scheme !== 'exact') out.push(f('fix', 'scheme', `${p}: scheme is ${JSON.stringify(r.scheme ?? null)}; buyer tools pay the "exact" scheme.`));
+  // "upto" (pay up to amount, settle what was used) has official clients in @x402/evm and @x402/svm 2.31 (UptoEvmScheme,
+  // UptoSvmScheme): a note, not a fix (queue 405). Other scheme names stay a fix.
+  const upto = r.scheme === 'upto' && (network.startsWith('eip155:') || network.startsWith('solana:'));
+  if (upto) out.push(f('note', 'scheme_upto', `${p}: scheme "upto" (the buyer authorizes up to amount; the seller settles what was used). The official @x402/evm and @x402/svm clients (2.31) pay it; buyers that pay only "exact" skip this option.`));
+  else if (r.scheme !== 'exact') out.push(f('fix', 'scheme', `${p}: scheme is ${JSON.stringify(r.scheme ?? null)}; buyer tools pay the "exact" scheme.`));
   if (OLD_NAMES[network]) out.push(f('fix', 'network_name', `${p}: network "${network}" is a v1 name; x402 v2 uses CAIP-2 ("${OLD_NAMES[network]}").`));
   else if (LOOKALIKE[network]) out.push(f('fix', 'network_name', `${p}: network "${network}" is not an x402 network id; buyers that match CAIP-2 skip this option. For ${KNOWN_USDC[LOOKALIKE[network]]?.label ?? 'this network'} use "${LOOKALIKE[network]}".`));
   const known = KNOWN_USDC[network];
@@ -78,7 +82,13 @@ function checkOption(r: Record<string, unknown>, i: number, v1 = false): Finding
   const extra = isObj(r.extra) ? r.extra : {};
   if (network.startsWith('solana:') && typeof extra.feePayer !== 'string') out.push(f('fix', 'fee_payer', `${p}: extra.feePayer is missing; Solana "exact" buyers need the facilitator's fee payer address.`));
   if (network.startsWith('solana:') && Array.isArray(extra.transactionVersions) && extra.transactionVersions.includes(1)) out.push(f('note', 'tx_version_1', `${p}: extra.transactionVersions includes 1, so buyers may settle this option as a version-1 Solana transaction. Code that reads your settlements with getTransaction must pass maxSupportedTransactionVersion: 1 (with 0 the RPC answers error -32015).`));
-  if (network.startsWith('eip155:') && (typeof extra.name !== 'string' || typeof extra.version !== 'string')) out.push(f('fix', 'eip712_domain', `${p}: extra.name and extra.version (the token's EIP-712 domain, "USD Coin" / "2" for Base USDC) are missing.`));
+  // Permit2 (exact with assetTransferMethod "permit2", and every EVM "upto" option) signs the Permit2 domain, not the token's:
+  // @x402/evm 2.31 needs extra.name/version only for EIP-3009 (exact without permit2). Without them it only skips the optional
+  // EIP-2612 gas-sponsoring permit (queue 405).
+  const permit2Path = upto || extra.assetTransferMethod === 'permit2';
+  if (upto && network.startsWith('eip155:') && typeof extra.facilitatorAddress !== 'string') out.push(f('fix', 'upto_facilitator', `${p}: "upto" option without extra.facilitatorAddress; the official @x402/evm upto client (2.31) refuses it ("upto scheme requires facilitatorAddress").`));
+  if (upto && network.startsWith('solana:') && (typeof extra.receiverAuthorizer !== 'string' || !extra.receiverAuthorizer || typeof extra.withdrawDelay !== 'number' || !Number.isInteger(extra.withdrawDelay) || extra.withdrawDelay <= 0)) out.push(f('fix', 'upto_svm_extra', `${p}: Solana "upto" option needs extra.receiverAuthorizer and a positive whole extra.withdrawDelay; the official @x402/svm upto client (2.31) refuses it without them.`));
+  if (network.startsWith('eip155:') && !permit2Path && (typeof extra.name !== 'string' || typeof extra.version !== 'string')) out.push(f('fix', 'eip712_domain', `${p}: extra.name and extra.version (the token's EIP-712 domain, "USD Coin" / "2" for Base USDC) are missing.`));
   if (network.startsWith('eip155:') && extra.assetTransferMethod === 'permit2') out.push(f('note', 'permit2', `${p}: asks for Permit2 (extra.assetTransferMethod "permit2"). Buyers that sign only EIP-3009 transferWithAuthorization skip this option; USDC on Base supports EIP-3009.`));
   return out;
 }
