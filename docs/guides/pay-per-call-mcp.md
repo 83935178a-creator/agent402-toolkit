@@ -1,7 +1,7 @@
 # Pay-per-call MCP: let an AI agent pay for API calls, within limits you set
 
 Many paid APIs now answer `402 Payment Required` with an [x402](https://github.com/coinbase/x402) price instead of asking for an API
-key. An MCP client (Claude Code, Claude Desktop, Codex, Cursor, Cline and others) can pay those calls if it has a payment tool. An
+key. An MCP client (Claude Code, Claude Desktop, Codex, Cursor (now Grok Build), Cline and others) can pay those calls if it has a payment tool. An
 agent with a wallet can spend, so this page shows how to give it a small wallet and rules it cannot get around,
 using the open-source `@agent402-dev/pay-mcp` server (Apache-2.0). It pays in USDC on Solana, and on Base when you turn Base on.
 

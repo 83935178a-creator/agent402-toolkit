@@ -1,0 +1,544 @@
+{
+ "about": "Shared test vectors for the x402 `extensions.bond` reference implementations (version 1, scheme agent402-bond-v2). Every implementation must produce exactly these results. RPC answers are getAccountInfo (jsonParsed, commitment confirmed).",
+ "deps": {
+  "v2Program": "BondV2Prog1111111111111111111111111111111111",
+  "usdcMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+ },
+ "parse": [
+  {
+   "name": "absent",
+   "extensions": {},
+   "expect": null
+  },
+  {
+   "name": "extensions not object",
+   "extensions": null,
+   "expect": null
+  },
+  {
+   "name": "valid",
+   "extensions": {
+    "bond": {
+     "version": 1,
+     "scheme": "agent402-bond-v2",
+     "network": "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+     "program": "BondV2Prog1111111111111111111111111111111111",
+     "seller": "Se11erAddr1111111111111111111111111111111111",
+     "bondAccount": "BondAcct11111111111111111111111111111111111",
+     "asset": {
+      "symbol": "USDC",
+      "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+     },
+     "maxCover": "5000000"
+    }
+   },
+   "expect": {
+    "claim": {
+     "version": 1,
+     "scheme": "agent402-bond-v2",
+     "network": "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+     "program": "BondV2Prog1111111111111111111111111111111111",
+     "seller": "Se11erAddr1111111111111111111111111111111111",
+     "bondAccount": "BondAcct11111111111111111111111111111111111",
+     "asset": {
+      "symbol": "USDC",
+      "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+     },
+     "maxCover": "5000000"
+    }
+   }
+  },
+  {
+   "name": "not object",
+   "extensions": {
+    "bond": "x"
+   },
+   "expect": {
+    "invalid": [
+     "bond extension is not an object"
+    ]
+   }
+  },
+  {
+   "name": "wrong version and scheme",
+   "extensions": {
+    "bond": {
+     "version": 2,
+     "scheme": "other",
+     "network": "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+     "program": "BondV2Prog1111111111111111111111111111111111",
+     "seller": "Se11erAddr1111111111111111111111111111111111",
+     "bondAccount": "BondAcct11111111111111111111111111111111111",
+     "asset": {
+      "symbol": "USDC",
+      "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+     },
+     "maxCover": "5000000"
+    }
+   },
+   "expect": {
+    "invalid": [
+     "unsupported bond extension version",
+     "unsupported bond scheme"
+    ]
+   }
+  },
+  {
+   "name": "devnet",
+   "extensions": {
+    "bond": {
+     "version": 1,
+     "scheme": "agent402-bond-v2",
+     "network": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1",
+     "program": "BondV2Prog1111111111111111111111111111111111",
+     "seller": "Se11erAddr1111111111111111111111111111111111",
+     "bondAccount": "BondAcct11111111111111111111111111111111111",
+     "asset": {
+      "symbol": "USDC",
+      "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+     },
+     "maxCover": "5000000"
+    }
+   },
+   "expect": {
+    "invalid": [
+     "bond is not on Solana mainnet"
+    ]
+   }
+  },
+  {
+   "name": "bad addresses",
+   "extensions": {
+    "bond": {
+     "version": 1,
+     "scheme": "agent402-bond-v2",
+     "network": "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+     "program": "BondV2Prog1111111111111111111111111111111111",
+     "seller": "0xabc",
+     "bondAccount": 5,
+     "asset": {
+      "symbol": "USDC",
+      "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+     },
+     "maxCover": "5000000"
+    }
+   },
+   "expect": {
+    "invalid": [
+     "bond seller is not a base58 address",
+     "bond bondAccount is not a base58 address"
+    ]
+   }
+  },
+  {
+   "name": "bad asset",
+   "extensions": {
+    "bond": {
+     "version": 1,
+     "scheme": "agent402-bond-v2",
+     "network": "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+     "program": "BondV2Prog1111111111111111111111111111111111",
+     "seller": "Se11erAddr1111111111111111111111111111111111",
+     "bondAccount": "BondAcct11111111111111111111111111111111111",
+     "asset": {
+      "symbol": "USDC"
+     },
+     "maxCover": "5000000"
+    }
+   },
+   "expect": {
+    "invalid": [
+     "bond asset is missing or malformed"
+    ]
+   }
+  },
+  {
+   "name": "maxCover zero",
+   "extensions": {
+    "bond": {
+     "version": 1,
+     "scheme": "agent402-bond-v2",
+     "network": "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+     "program": "BondV2Prog1111111111111111111111111111111111",
+     "seller": "Se11erAddr1111111111111111111111111111111111",
+     "bondAccount": "BondAcct11111111111111111111111111111111111",
+     "asset": {
+      "symbol": "USDC",
+      "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+     },
+     "maxCover": "0"
+    }
+   },
+   "expect": {
+    "invalid": [
+     "bond maxCover is not a positive integer string"
+    ]
+   }
+  },
+  {
+   "name": "maxCover number",
+   "extensions": {
+    "bond": {
+     "version": 1,
+     "scheme": "agent402-bond-v2",
+     "network": "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+     "program": "BondV2Prog1111111111111111111111111111111111",
+     "seller": "Se11erAddr1111111111111111111111111111111111",
+     "bondAccount": "BondAcct11111111111111111111111111111111111",
+     "asset": {
+      "symbol": "USDC",
+      "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+     },
+     "maxCover": 5000000
+    }
+   },
+   "expect": {
+    "invalid": [
+     "bond maxCover is not a positive integer string"
+    ]
+   }
+  }
+ ],
+ "verify": [
+  {
+   "name": "verified usdc",
+   "claim": {
+    "version": 1,
+    "scheme": "agent402-bond-v2",
+    "network": "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+    "program": "BondV2Prog1111111111111111111111111111111111",
+    "seller": "Se11erAddr1111111111111111111111111111111111",
+    "bondAccount": "BondAcct11111111111111111111111111111111111",
+    "asset": {
+     "symbol": "USDC",
+     "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+    },
+    "maxCover": "5000000"
+   },
+   "rpc": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "result": {
+     "context": {
+      "slot": 123
+     },
+     "value": {
+      "owner": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+      "data": {
+       "parsed": {
+        "info": {
+         "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+         "owner": "Se11erAddr1111111111111111111111111111111111",
+         "state": "initialized",
+         "tokenAmount": {
+          "amount": "5000000"
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "expect": {
+    "verified": true,
+    "reasons": [],
+    "balance": "5000000",
+    "coverUsd": 5.0,
+    "readAtSlot": 123,
+    "readCommitment": "confirmed",
+    "reservedForThisPayment": false
+   }
+  },
+  {
+   "name": "balance below",
+   "claim": {
+    "version": 1,
+    "scheme": "agent402-bond-v2",
+    "network": "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+    "program": "BondV2Prog1111111111111111111111111111111111",
+    "seller": "Se11erAddr1111111111111111111111111111111111",
+    "bondAccount": "BondAcct11111111111111111111111111111111111",
+    "asset": {
+     "symbol": "USDC",
+     "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+    },
+    "maxCover": "5000000"
+   },
+   "rpc": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "result": {
+     "context": {
+      "slot": 123
+     },
+     "value": {
+      "owner": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+      "data": {
+       "parsed": {
+        "info": {
+         "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+         "owner": "Se11erAddr1111111111111111111111111111111111",
+         "state": "initialized",
+         "tokenAmount": {
+          "amount": "4999999"
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "expect": {
+    "verified": false,
+    "reasons": [
+     "bond balance is below the claimed maxCover"
+    ],
+    "balance": "4999999",
+    "coverUsd": null,
+    "readAtSlot": 123,
+    "readCommitment": "confirmed",
+    "reservedForThisPayment": false
+   }
+  },
+  {
+   "name": "missing account",
+   "claim": {
+    "version": 1,
+    "scheme": "agent402-bond-v2",
+    "network": "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+    "program": "BondV2Prog1111111111111111111111111111111111",
+    "seller": "Se11erAddr1111111111111111111111111111111111",
+    "bondAccount": "BondAcct11111111111111111111111111111111111",
+    "asset": {
+     "symbol": "USDC",
+     "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+    },
+    "maxCover": "5000000"
+   },
+   "rpc": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "result": {
+     "context": {
+      "slot": 123
+     },
+     "value": null
+    }
+   },
+   "expect": {
+    "verified": false,
+    "reasons": [
+     "bond account does not exist"
+    ],
+    "coverUsd": null,
+    "readAtSlot": 123,
+    "readCommitment": "confirmed",
+    "reservedForThisPayment": false
+   }
+  },
+  {
+   "name": "wrong owner and mint",
+   "claim": {
+    "version": 1,
+    "scheme": "agent402-bond-v2",
+    "network": "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+    "program": "BondV2Prog1111111111111111111111111111111111",
+    "seller": "Se11erAddr1111111111111111111111111111111111",
+    "bondAccount": "BondAcct11111111111111111111111111111111111",
+    "asset": {
+     "symbol": "USDC",
+     "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+    },
+    "maxCover": "5000000"
+   },
+   "rpc": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "result": {
+     "context": {
+      "slot": 123
+     },
+     "value": {
+      "owner": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+      "data": {
+       "parsed": {
+        "info": {
+         "mint": "So11111111111111111111111111111111111111112",
+         "owner": "BondAcct11111111111111111111111111111111111",
+         "state": "initialized",
+         "tokenAmount": {
+          "amount": "5000000"
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "expect": {
+    "verified": false,
+    "reasons": [
+     "bond account holds a different mint than claimed",
+     "bond account does not belong to the claimed seller"
+    ],
+    "balance": "5000000",
+    "coverUsd": null,
+    "readAtSlot": 123,
+    "readCommitment": "confirmed",
+    "reservedForThisPayment": false
+   }
+  },
+  {
+   "name": "frozen not token program",
+   "claim": {
+    "version": 1,
+    "scheme": "agent402-bond-v2",
+    "network": "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+    "program": "BondV2Prog1111111111111111111111111111111111",
+    "seller": "Se11erAddr1111111111111111111111111111111111",
+    "bondAccount": "BondAcct11111111111111111111111111111111111",
+    "asset": {
+     "symbol": "USDC",
+     "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+    },
+    "maxCover": "5000000"
+   },
+   "rpc": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "result": {
+     "context": {
+      "slot": 123
+     },
+     "value": {
+      "owner": "Se11erAddr1111111111111111111111111111111111",
+      "data": {
+       "parsed": {
+        "info": {
+         "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+         "owner": "Se11erAddr1111111111111111111111111111111111",
+         "state": "frozen",
+         "tokenAmount": {
+          "amount": "5000000"
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "expect": {
+    "verified": false,
+    "reasons": [
+     "bond account is not a token account",
+     "bond account is frozen"
+    ],
+    "balance": "5000000",
+    "coverUsd": null,
+    "readAtSlot": 123,
+    "readCommitment": "confirmed",
+    "reservedForThisPayment": false
+   }
+  },
+  {
+   "name": "other program",
+   "claim": {
+    "version": 1,
+    "scheme": "agent402-bond-v2",
+    "network": "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+    "program": "Se11erAddr1111111111111111111111111111111111",
+    "seller": "Se11erAddr1111111111111111111111111111111111",
+    "bondAccount": "BondAcct11111111111111111111111111111111111",
+    "asset": {
+     "symbol": "USDC",
+     "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+    },
+    "maxCover": "5000000"
+   },
+   "rpc": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "result": {
+     "context": {
+      "slot": 123
+     },
+     "value": {
+      "owner": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+      "data": {
+       "parsed": {
+        "info": {
+         "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+         "owner": "Se11erAddr1111111111111111111111111111111111",
+         "state": "initialized",
+         "tokenAmount": {
+          "amount": "5000000"
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "expect": {
+    "verified": false,
+    "reasons": [
+     "bond program is not the Agent402 Bond v2 program"
+    ],
+    "balance": "5000000",
+    "coverUsd": null,
+    "readAtSlot": 123,
+    "readCommitment": "confirmed",
+    "reservedForThisPayment": false
+   }
+  },
+  {
+   "name": "non-usdc asset verified, no usd value",
+   "claim": {
+    "version": 1,
+    "scheme": "agent402-bond-v2",
+    "network": "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+    "program": "BondV2Prog1111111111111111111111111111111111",
+    "seller": "Se11erAddr1111111111111111111111111111111111",
+    "bondAccount": "BondAcct11111111111111111111111111111111111",
+    "asset": {
+     "symbol": "SOL",
+     "mint": "So11111111111111111111111111111111111111112"
+    },
+    "maxCover": "5000000"
+   },
+   "rpc": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "result": {
+     "context": {
+      "slot": 123
+     },
+     "value": {
+      "owner": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+      "data": {
+       "parsed": {
+        "info": {
+         "mint": "So11111111111111111111111111111111111111112",
+         "owner": "Se11erAddr1111111111111111111111111111111111",
+         "state": "initialized",
+         "tokenAmount": {
+          "amount": "5000000"
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "expect": {
+    "verified": true,
+    "reasons": [],
+    "balance": "5000000",
+    "coverUsd": null,
+    "readAtSlot": 123,
+    "readCommitment": "confirmed",
+    "reservedForThisPayment": false
+   }
+  }
+ ]
+}

@@ -184,7 +184,7 @@ Claude Desktop (`claude_desktop_config.json`):
 ```json
 { "mcpServers": { "a402-pay": { "command": "npx", "args": ["-y", "@agent402-dev/pay-mcp"], "env": { "X402_KEYPAIR_PATH": "<key file>", "X402_ALLOWED_DOMAINS": "<api.example.com>", "X402_TRUSTED_PAY_TO": "<recipient address>" } } } }
 ```
-Cursor (`.cursor/mcp.json` in your project, or `~/.cursor/mcp.json`): the same `mcpServers` block as Claude Desktop.
+Cursor, now Grok Build (`.cursor/mcp.json` in your project, or `~/.cursor/mcp.json`): the same `mcpServers` block as Claude Desktop.
 
 VS Code (`.vscode/mcp.json`; the top-level key is `servers`):
 ```json

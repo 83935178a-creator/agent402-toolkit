@@ -1,0 +1,10 @@
+[package]
+name = "agent402-bond"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Reference implementation of the x402 extensions.bond buyer-side check (version 1, scheme agent402-bond-v2). Read only."
+publish = false
+
+[dependencies]
+serde_json = "1"

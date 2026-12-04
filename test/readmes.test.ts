@@ -271,7 +271,7 @@ describe('Cursor plugin line in the root README', () => {
     .map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
   it('root README names the Cursor manifests, says not in the marketplace yet, links plugins/README.md', () => {
     const md = read(files.root);
-    expect(md).toContain('**Cursor plugins.** The same three plugins also have Cursor manifests (`.cursor-plugin/` at the repository root and in each plugin).');
+    expect(md).toContain('**Cursor (now Grok Build) plugins.** The same three plugins also have Cursor manifests (`.cursor-plugin/` at the repository root and in each plugin).');
     expect(md).toContain('They are not in the Cursor Marketplace yet; to try one locally, see [`plugins/README.md`](plugins/README.md).');
   });
   it('the Cursor marketplace file exists and lists the same plugins as the Codex one', () => {
