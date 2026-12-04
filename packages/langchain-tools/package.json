@@ -1,0 +1,22 @@
+{
+  "name": "@agent402-dev/langchain-tools",
+  "version": "0.1.0",
+  "private": true,
+  "description": "LangChain.js tool that checks an x402 endpoint's 402 answer before an agent pays: format, price, network, payTo and resource URL. Read only, nothing is signed or paid.",
+  "author": "Agent402",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "peerDependencies": {
+    "@langchain/core": ">=1.0.0 <2",
+    "zod": "^3.25.0 || ^4.0.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@agent402-dev/ai-sdk-tools": "0.1.0"
+  }
+}

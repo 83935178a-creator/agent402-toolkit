@@ -17,6 +17,7 @@
     "earlybuys": "tsx packages/check-engine/scripts/earlybuys.ts"
   },
   "devDependencies": {
+    "@langchain/core": "1.5.2",
     "@meteora-ag/cp-amm-sdk": "^1.5.1",
     "@types/node": "^22.20.5",
     "bn.js": "^5.2.5",
