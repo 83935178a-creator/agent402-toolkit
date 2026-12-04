@@ -31,6 +31,14 @@ const AIOHTTP_LINE_MAX = 8190;
 const HEADER_LARGE = 8000;
 const ICON_FORMATS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif']);
 
+// Hosting platforms answer 402 themselves when a deployment is blocked (billing, plan or resource limit). Seen in the
+// 12-04 Index run: Vercel (`x-vercel-error` header, body {"error":{"code":"402"}}) and Appwrite (`router_limit_exceeded`).
+function hostingBlock(a: Answer, body: Record<string, unknown> | null): string | null {
+  const v = a.header('x-vercel-error');
+  if (v) return `Vercel x-vercel-error: ${v.slice(0, 60)}`;
+  if (body && body.type === 'router_limit_exceeded') return 'Appwrite router_limit_exceeded';
+  return null;
+}
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const f = (level: Level, code: string, message: string): Finding => ({ level, code, message });
 
@@ -86,6 +94,8 @@ export function inspect402(a: Answer, requestUrl: string): Finding[] {
   if (!header) {
     if (bodyJson && bodyJson.x402Version === 1 && Array.isArray(bodyJson.accepts)) out.push(f('note', 'v1_body_only', 'The payment details are only in the JSON body (x402 v1, no PAYMENT-REQUIRED header). The official @x402/core client (2.31) still reads this body; buyers that read only the v2 header do not. Add a PAYMENT-REQUIRED header only together with accepting the v2 PAYMENT-SIGNATURE header: with the header present, v2 clients pay in v2 form.'));
     else if (/^\s*payment\b/i.test(a.header('www-authenticate') ?? '')) out.push(f('note', 'mpp', 'This 402 uses WWW-Authenticate: Payment (Machine Payments Protocol), not x402. x402 buyers need a PAYMENT-REQUIRED header.'));
+    else if (bodyJson && bodyJson.x402Version === 2 && Array.isArray(bodyJson.accepts)) out.push(f('fix', 'v2_body_only', 'x402 v2 payment details are only in the JSON body. v2 clients read the PAYMENT-REQUIRED header (base64 of the same JSON); the official @x402/core client (2.31) refuses this answer with "Invalid payment required response". Send the same object in the PAYMENT-REQUIRED header.'));
+    else if (hostingBlock(a, bodyJson)) out.push(f('fix', 'host_platform_402', `This 402 comes from the hosting platform, not from an x402 server (${hostingBlock(a, bodyJson)}). The route is not running until the hosting account or plan allows it again; no buyer can pay it.`));
     else out.push(f('fix', 'header_missing', 'HTTP 402 without a PAYMENT-REQUIRED header.'));
     return out;
   }

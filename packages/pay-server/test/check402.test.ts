@@ -56,6 +56,10 @@ describe('inspect402', () => {
     expect(codes(answer(null, { body: JSON.stringify({ x402Version: 1, accepts: [{}] }) }))).toEqual(['note:v1_body_only']);
     expect(codes(answer(null, { header: (n) => (n === 'www-authenticate' ? 'Payment id="1"' : null) }))).toEqual(['note:mpp']);
     expect(codes(answer(null))).toEqual(['fix:header_missing']);
+    expect(codes(answer(null, { body: JSON.stringify({ x402Version: 2, accepts: [{}] }) }))).toEqual(['fix:v2_body_only']);
+    // hosting platform 402s (12-04 Index run): not an x402 server answer
+    expect(codes(answer(null, { header: (n) => (n === 'x-vercel-error' ? 'DEPLOYMENT_DISABLED' : null), body: '{"error":{"code":"402","message":"Payment required"}}' }))).toEqual(['fix:host_platform_402']);
+    expect(codes(answer(null, { body: '{"type":"router_limit_exceeded","message":"This project has reached its resource limit.","code":402}' }))).toEqual(['fix:host_platform_402']);
     expect(codes({ status: 402, header: (n) => (n === 'payment-required' ? '%%%' : null), body: '' })).toEqual(['fix:header_undecodable']);
     expect(codes({ status: 200, header: () => null, body: '' })).toEqual(['fix:status']);
   });
