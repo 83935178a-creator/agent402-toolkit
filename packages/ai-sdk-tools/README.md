@@ -6,6 +6,14 @@ A pre-pay check for [AI SDK](https://ai-sdk.dev) agents that call x402 paid APIs
 
 Use it before any tool that pays, and do not pay when `fixes > 0`.
 
+## Install
+
+```sh
+npm install @agent402-dev/ai-sdk-tools ai zod
+```
+
+`ai` and `zod` are peer dependencies (`ai` 5 or later, `zod` 3.25 or 4).
+
 ```ts
 import { generateText, isStepCount } from 'ai';
 import { check402Tool } from '@agent402-dev/ai-sdk-tools';

@@ -6,6 +6,14 @@ A pre-pay check for [LangChain.js](https://js.langchain.com) agents that call x4
 
 Use it before any tool that pays, and do not pay when `fixes > 0`.
 
+## Install
+
+```sh
+npm install @agent402-dev/langchain-tools @langchain/core zod
+```
+
+`@langchain/core` (1.x) and `zod` (3.25 or 4) are peer dependencies; add `langchain` too if you use `createAgent` as below.
+
 ```ts
 import { createAgent } from 'langchain';
 import { check402Tool } from '@agent402-dev/langchain-tools';

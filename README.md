@@ -26,6 +26,8 @@ Not related to `agent402.tools`, `@agents402` or other similarly named sites, ac
 ## Let your AI agent pay for APIs
 [`@agent402-dev/pay-mcp`](packages/pay-mcp) is an MCP server that pays x402 APIs from your own wallet, in USDC on Solana or Base, only within the per-payment and daily limits, domain allowlist and trusted recipients you set. With no configuration, every payment is refused. Public sellers it reads correctly: [Works with](docs/works-with.md).
 
+Using an agent framework instead of MCP? Give the model a check-before-paying tool: [`@agent402-dev/ai-sdk-tools`](packages/ai-sdk-tools) for the AI SDK and [`@agent402-dev/langchain-tools`](packages/langchain-tools) for LangChain.js. One request without a payment header, nothing signed or paid.
+
 ## Bonded jobs (Solana)
 For work that takes minutes to hours, [Agent402 Bond](#agent402-bond-solana-program-beta) lets a seller lock a bond and the buyer pay after delivery. Internal review only, not independently audited.
 
@@ -49,6 +51,8 @@ For work that takes minutes to hours, [Agent402 Bond](#agent402-bond-solana-prog
 | [`@agent402-dev/pay-mcp`](packages/pay-mcp) | MCP server that lets an AI agent pay x402 APIs and take part in Agent402 Bond deals as a buyer, from your own wallet, on your machine, within limits and allowlists you set (with no configuration, every payment is refused) |
 | [`@agent402-dev/bond-seller-mcp`](packages/bond-seller-mcp) | MCP server that lets an AI agent sell jobs backed by Agent402 Bond deals (USDC or PREQ), from your own seller wallet, on your machine: prepare deals, do the work, mark delivery, settle |
 | [`@agent402-dev/bond-client`](packages/bond-client) | Instruction builders and the settlement rules (deadlines, possible actions, settlement preview) for the Agent402 Bond program (beta, below), plus a two-agent example |
+| [`@agent402-dev/ai-sdk-tools`](packages/ai-sdk-tools) | `check402Tool()` for AI SDK agents: reads an x402 paid endpoint's 402 answer before any paying tool runs (one request without a payment header; nothing signed or paid) |
+| [`@agent402-dev/langchain-tools`](packages/langchain-tools) | The same check as a LangChain.js `StructuredTool` (works with `createAgent`, `bindTools` and LangGraph `ToolNode`) |
 
 ## Agent402 Bond (Solana program, beta)
 A performance bond for one deal: the seller locks a bond, the buyer may lock a deposit, and the outcome follows only the parties' signatures and the Solana clock. Program `9hiCZZ6ddFG9oJBR1Su43Pj4JRFHeHC5cGiCgXtTuAaK` on mainnet, with no upgrade authority. Source, tests and how to check the deployed code: [`programs/`](programs). Terms: [docs/bond/TERMS.md](docs/bond/TERMS.md). Internal review (not an independent audit): [docs/bond/INTERNAL-REVIEW.md](docs/bond/INTERNAL-REVIEW.md).
