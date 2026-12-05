@@ -9,7 +9,7 @@ import { rpcChain, type ChainReader } from './chain.js';
 import type { DiscoveryConfig } from './discovery.js';
 import type { BondExtensionConfig } from './bond-ext.js';
 import { decodePaymentRequiredHeader, decodePaymentSignatureHeader, encodePaymentRequiredHeader } from '@x402/core/http';
-import { BASE_MAINNET, BASE_SEPOLIA, BASE_USDC, createEvmPaymentGate, type BaseNetwork, type EvmChainReader, type EvmFacilitatorSpec, type EvmPaymentGate } from './evm.js';
+import { BASE_MAINNET, BASE_SEPOLIA, BASE_USDC, createEvmPaymentGate, type BaseNetwork, type EvmChainReader, type EvmFacilitatorSpec, type EvmPaymentGate, type EvmGateConfig } from './evm.js';
 
 /** Throw from `run` when a request cannot be done (answered 422; the payment is not settled). */
 export class RequestRefused extends Error {
@@ -79,6 +79,8 @@ export interface PaidRouteOptions {
     /** Base JSON-RPC for the on-chain recheck (read only). Or pass chain */
     rpcUrl?: string;
     chain?: EvmChainReader;
+    /** Optional: record what each Base settlement reported for discovery (see EvmGateConfig.onSettled) */
+    onSettled?: EvmGateConfig['onSettled'];
   };
   /** Solana mainnet RPC (on-chain checks after settlement). Or pass `chain`. */
   rpcUrl?: string;
@@ -125,6 +127,7 @@ export function paidRouteHandler(route: PaidRoute, options: () => PaidRouteOptio
       ...(o.gate?.supportedTimeoutMs !== undefined ? { supportedTimeoutMs: o.gate.supportedTimeoutMs } : {}),
       ...(o.gate?.confirmDelaysMs !== undefined ? { confirmDelaysMs: o.gate.confirmDelaysMs } : {}),
       ...(o.gate?.now ? { now: o.gate.now } : {}),
+      ...(o.base.onSettled ? { onSettled: o.base.onSettled } : {}),
     });
     gates = { sol, evm };
     return gates;

@@ -84,6 +84,26 @@ export interface EvmGateConfig {
   now?: () => number;
   /** Retry intervals for the on-chain recheck (default 1, 2, 4 s) */
   confirmDelaysMs?: number[];
+  /** Optional: called once after a paid response is settled, with what the facilitator reported for discovery (record only;
+   *  errors are ignored and nothing about the payment or the response changes) */
+  onSettled?: (info: SettledInfo) => void | Promise<void>;
+}
+
+/** What one settlement reported for discovery: `bazaar` is the facilitator's EXTENSION-RESPONSES entry for the Bazaar
+ *  extension (CDP sends `processing` or `rejected` with a reason), or `absent` when it sent none */
+export interface SettledInfo { transaction: string; confirmation: 'confirmed' | 'pending'; bazaar: ExtensionStatus }
+export interface ExtensionStatus { status: string; reason?: string }
+
+/** Status of one extension in a settle response's `extensionResponses` (from the facilitator's EXTENSION-RESPONSES header).
+ *  `absent` when there is none; strings are cut short. Pure */
+export function extensionResponseStatus(s: unknown, key = 'bazaar'): ExtensionStatus {
+  const all = (s as { extensionResponses?: unknown } | null | undefined)?.extensionResponses;
+  const v = all && typeof all === 'object' && !Array.isArray(all) ? (all as Record<string, unknown>)[key] : undefined;
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return { status: 'absent' };
+  const o = v as Record<string, unknown>;
+  const status = typeof o.status === 'string' && o.status ? o.status.slice(0, 32) : 'unknown';
+  const reason = [o.rejectedReason, o.reason, o.code].find((x): x is string => typeof x === 'string' && x.length > 0);
+  return reason ? { status, reason: reason.slice(0, 200) } : { status };
 }
 
 export interface EvmPaymentGate {
@@ -272,6 +292,7 @@ export function createEvmPaymentGate(c: EvmGateConfig): EvmPaymentGate {
       // 3) Settle (+ on-chain decision when it fails or its result is unknown)
       let settlement: SettleResponse;
       let confirmation: 'confirmed' | 'pending';
+      let reported: SettleResponse | null = null;
       if (claim.state === 'settle_unknown') {
         settlement = { success: true, transaction: '', network: c.network as Network, payer: auth.from } as SettleResponse;
         confirmation = 'confirmed';
@@ -279,6 +300,7 @@ export function createEvmPaymentGate(c: EvmGateConfig): EvmPaymentGate {
         let s: SettleResponse | null = null;
         let said: string | undefined;
         try { s = await q.server.settlePayment(payload, accepted); } catch (e) { said = settleFailureReason(e) ?? undefined; }
+        reported = s;
         if (s && s.success) {
           const used = await usedOnChain(auth, [0, ...(c.confirmDelaysMs ?? [1000, 2000, 4000])]);
           settlement = s;
@@ -297,6 +319,9 @@ export function createEvmPaymentGate(c: EvmGateConfig): EvmPaymentGate {
         }
       }
       await ledger.fulfill(key, now());
+      if (c.onSettled) {
+        try { await c.onSettled({ transaction: settlement.transaction, confirmation, bazaar: extensionResponseStatus(reported) }); } catch { /* record only */ }
+      }
       const h = new Headers(res.headers);
       h.set('payment-response', encodePaymentResponseHeader(settlement));
       h.set('x-payment-confirmation', confirmation);

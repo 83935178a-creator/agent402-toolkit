@@ -17,5 +17,5 @@ export { memoryX402Ledger, ledgerClaim, SETTLE_UNKNOWN_EXPIRY_MS, type X402Ledge
 export { bazaarDeclaration, discoveryProblems, DISCOVERY_DESCRIPTION_MAX, type BazaarDeclaration, type BazaarRouteSpec, type DiscoveryConfig } from './discovery.js';
 export {
   createEvmPaymentGate, rpcEvmChain, BASE_MAINNET, BASE_SEPOLIA, BASE_USDC, X402_ORG_TESTNET_FACILITATOR,
-  type BaseNetwork, type EvmChainReader, type EvmFacilitatorSpec, type EvmGateConfig, type EvmPaymentGate,
+  type BaseNetwork, type EvmChainReader, type EvmFacilitatorSpec, type EvmGateConfig, type EvmPaymentGate, extensionResponseStatus, type SettledInfo, type ExtensionStatus,
 } from './evm.js';
