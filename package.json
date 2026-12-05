@@ -18,6 +18,9 @@
   },
   "devDependencies": {
     "@langchain/core": "1.5.2",
+    "@solana/spl-token": "^0.4.15",
+    "@solana/web3.js": "^1.99.0",
+    "tweetnacl": "^1.0.3",
     "@meteora-ag/cp-amm-sdk": "^1.5.1",
     "@types/node": "^22.20.5",
     "bn.js": "^5.2.5",

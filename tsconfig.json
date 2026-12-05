@@ -19,6 +19,7 @@
     "packages/pay-server/examples/node-server",
     "packages/bond-client/examples/job",
     "packages/pay-mcp/examples/bond-local",
+    "packages/pay-mcp/examples/bond-v2-demo",
     "test"
   ]
 }
