@@ -167,7 +167,7 @@ export function inspect402(a: Answer, requestUrl: string): Finding[] {
     const req = new URL(requestUrl);
     if (!abs) out.push(f('fix', 'resource_url_relative', 'resource.url is a relative path. Some buyers check it against their domain allowlist and refuse; send the full https URL.'));
     else {
-      if (abs.protocol !== 'https:' && !['127.0.0.1', 'localhost'].includes(abs.hostname)) out.push(f('fix', 'resource_url_http', 'resource.url uses http. Behind a proxy, build it from the public https URL; some buyers refuse non-https resource URLs.'));
+      if (abs.protocol !== 'https:' && !['127.0.0.1', 'localhost'].includes(abs.hostname)) out.push(f('fix', 'resource_url_http', 'resource.url uses http. Behind a TLS proxy, let the server see the public https URL (Express with @x402/express: app.set(\'trust proxy\', 1)) or build it from the public https URL; some buyers refuse non-https resource URLs.'));
       if (abs.hostname !== req.hostname) out.push(f('note', 'resource_url_host', `resource.url is on another host (${abs.hostname}); buyers must allow that host too.`));
     }
   }
