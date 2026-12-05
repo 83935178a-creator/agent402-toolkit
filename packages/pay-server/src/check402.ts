@@ -39,6 +39,8 @@ function hostingBlock(a: Answer, body: Record<string, unknown> | null): string |
   if (body && body.type === 'router_limit_exceeded') return 'Appwrite router_limit_exceeded';
   return null;
 }
+// fixes inside one option that make the official 2.31 scheme client throw after the option was selected (queue 426)
+const FIRST_OPTION_BLOCKING = new Set(['fee_payer', 'eip712_domain', 'upto_facilitator', 'upto_svm_extra']);
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const f = (level: Level, code: string, message: string): Finding => ({ level, code, message });
 
@@ -129,7 +131,15 @@ export function inspect402(a: Answer, requestUrl: string): Finding[] {
   else if (pr.x402Version !== 2) out.push(f('fix', 'version', `x402Version is ${JSON.stringify(pr.x402Version ?? null)}; the header format is x402 v2.`));
   const accepts = Array.isArray(pr.accepts) ? (pr.accepts as unknown[]).filter(isObj) : [];
   if (!accepts.length) out.push(f('fix', 'accepts_empty', 'accepts is empty: there is nothing a buyer can pay.'));
-  accepts.forEach((r, i) => out.push(...checkOption(r, i, v1)));
+  const perOption = accepts.map((r, i) => checkOption(r, i, v1));
+  perOption.forEach((list) => out.push(...list));
+  // The official @x402/core x402Client (2.31) takes, by default, the FIRST option among those it has a scheme registered
+  // for, then builds the payload; it does not fall back to the next option when that throws. So a refusal in accepts[0]
+  // also stops a buyer that registered both networks, even when a later option is payable (2026-12-05 reproduction,
+  // scripts/x402-client-repro.ts REPRO_FULL). A note only: buyers that registered just the later network still pay.
+  const firstBlock = (perOption[0] ?? []).find((x) => x.level === 'fix' && FIRST_OPTION_BLOCKING.has(x.code));
+  const payableLater = perOption.findIndex((list, i) => i > 0 && !list.some((x) => x.level === 'fix'));
+  if (firstBlock && payableLater > 0) out.push(f('note', 'first_option_blocks', `accepts[0] has ${firstBlock.code}, and the official @x402/core x402Client (2.31) picks the first option it supports by default without trying the next one: a buyer with both networks registered stops there, although accepts[${payableLater}] is payable. Fix accepts[0] or list a payable option first.`));
   // A $0 option next to a sign-in-with-x challenge is a wallet sign-in gate (a free route that asks who you are), not a price
   if (isObj(pr.extensions) && isObj(pr.extensions['sign-in-with-x'])) {
     for (let k = 0; k < out.length; k++) {

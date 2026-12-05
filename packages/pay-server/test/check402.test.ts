@@ -25,6 +25,21 @@ describe('inspect402', () => {
     expect(list.filter((x) => x.code === 'price').map((x) => x.message)).toEqual(['accepts[0]: Solana mainnet, 0.002 USDC (amount "2000").', 'accepts[1]: Base, 0.002 USDC (amount "2000").']);
     expect(formatFindings(list)).toMatch(/Nothing to fix found\. Nothing was signed or paid\.$/);
   });
+  it('notes when a refused first option stops the whole official client although a later one is payable (queue 426)', () => {
+    const noFee = sol({ extra: { name: 'USD Coin', version: '2' } });
+    const both = inspect402(answer(pr({ accepts: [noFee, base()] })), URL0);
+    const n = both.find((x) => x.code === 'first_option_blocks')!;
+    expect(n.level).toBe('note');
+    expect(n.message).toMatch(/^accepts\[0\] has fee_payer, .*accepts\[1\] is payable/);
+    expect(both.filter((x) => x.level === 'fix').map((x) => x.code)).toEqual(['fee_payer']);
+    expect(codes(answer(pr({ accepts: [base({ extra: { invoiceId: 'x' } }), sol()] })))).toContain('note:first_option_blocks');
+    // payable first option, refused later option, single option, or nothing payable later: no note
+    expect(codes(answer(pr({ accepts: [base(), noFee] })))).not.toContain('note:first_option_blocks');
+    expect(codes(answer(pr({ accepts: [noFee] })))).not.toContain('note:first_option_blocks');
+    expect(codes(answer(pr({ accepts: [noFee, base({ extra: {} })] })))).not.toContain('note:first_option_blocks');
+    // a v1 network name in accepts[0] is skipped by the client's own filter, so it does not block
+    expect(codes(answer(pr({ accepts: [base({ network: 'base' }), sol()] })))).not.toContain('note:first_option_blocks');
+  });
   it('flags the resource.url shapes seen in the compatibility run', () => {
     expect(codes(answer(pr({ resource: { url: '/paid?q=1', description: 'x', mimeType: 'application/json' } })))).toContain('fix:resource_url_relative');
     expect(codes(answer(pr({ resource: { url: 'http://seller.example/paid', description: 'x', mimeType: 'application/json' } })))).toContain('fix:resource_url_http');
