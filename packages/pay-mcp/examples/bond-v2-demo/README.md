@@ -41,22 +41,40 @@ The script prints `all checks passed` when every balance matches. Options: `BOND
 local only) and `BOND_DEMO_PORT` (demo seller port, default 8791).
 
 ## Use it from your own agent
-`demo.ts --serve` sets up the same fork wallets and demo seller, then keeps running instead of playing the scene:
+Three terminals, all from the repository root:
 
-```
-npx tsx packages/pay-mcp/examples/bond-v2-demo/demo.ts --serve
-```
+1. `surfpool start --network mainnet --no-tui` (leave it running)
+2. `npx tsx packages/pay-mcp/examples/bond-v2-demo/demo.ts --serve` (leave it running; it sets up the same fork wallets and
+   demo seller as above and then waits instead of playing the scene)
+3. your agent
 
-It prints an MCP server config (stdio: `npx tsx packages/pay-mcp/src/server.ts` with the env it needs, including a throwaway
-buyer key file) that you can give to any agent framework or MCP host. Your agent then calls `bond_v2_quote`, `bond_v2_start`,
-`bond_v2_result`, `bond_v2_accept` and `bond_v2_settle` itself against `http://127.0.0.1:8791`.
+Terminal 2 prints a JSON block `{"mcpServers": {"agent402-pay": {"command": "npx", "args": ["tsx", "<absolute path to pay-mcp src/server.ts>"], "env": {...}}}}`
+and the path of the same JSON file in a temp folder. Pass `command`, `args` and `env` unchanged to your framework's stdio MCP
+client (for example `StdioServerParameters` / `MultiServerMCPClient`). The env points at a throwaway buyer key file in that temp
+folder; it is created and deleted by the demo, so do not copy it anywhere or commit it.
 
-- A job input containing `no-deliver` makes the demo seller break its promise; any other input is delivered (upper-cased).
-- After opening a `no-deliver` deal, `POST http://127.0.0.1:8791/fork/advance` with `{"deal":"<deal>"}` moves the fork clock
-  past `deliver_by + grace` (on mainnet this is a real wait), so the agent can settle.
-- Opening a deal asks for a purchase confirmation through MCP elicitation (a form). If your MCP host cannot show one,
-  `bond_v2_start` answers `confirmation_required` and signs nothing. For this local fork only, you may add
-  `"X402_BOND_CONFIRM_ABOVE_USD": "3"` to the env so the 2.5 USDC demo purchase does not need it.
+Tools your agent calls, all against the demo seller `http://127.0.0.1:8791`:
+
+| Tool | Arguments | What comes back |
+|---|---|---|
+| `bond_v2_quote` | `url` | the seller's terms (price, seller bond, buyer deposit, deadlines) and whether the wallet rules accept them |
+| `bond_v2_start` | `url`, `input` | `result: "opened"` and the `deal` address; the buyer deposit and the seller bond are now locked in the deal |
+| `bond_v2_result` | `url`, `deal` | `result: "verified"` and `work` when the delivered result matches the output hash the seller committed on chain |
+| `bond_v2_accept` | `url`, `deal` | `result: "accepted"`; the rest of the price is paid to the seller (also a purchase confirmation) |
+| `bond_v2_settle` | `deal` | no delivery: `refused` before `deliver_by + grace`, after it settles and claims in one transaction; after accept: claims and closes the deal |
+
+- A job `input` containing `no-deliver` makes the demo seller break its promise; any other input is delivered (upper-cased).
+- The fork clock does not move by itself. After the agent opens a `no-deliver` deal, your harness (or an HTTP tool you give the
+  agent) sends `POST http://127.0.0.1:8791/fork/advance` with `{"deal":"<deal from bond_v2_start>"}`; that moves the clock past
+  `deliver_by + grace` (on mainnet this is a real wait of about 65 minutes). A `bond_v2_settle` call before that answers `refused`.
+- Opening a deal asks for a purchase confirmation through MCP elicitation (a form). Most agent-framework MCP clients cannot show
+  one; then `bond_v2_start` answers `confirmation_required` and signs nothing. On this local fork you can either answer the
+  elicitation in your client, or add `"X402_BOND_CONFIRM_ABOVE_USD": "3"` to the env so the 2.5 USDC demo purchase does not
+  need it. Keep the other env values.
+- Both scenes can run against one `--serve` session. Expected buyer USDC changes: no delivery = -0.2 at open, +0.7 at settle
+  (deposit plus seller bond; the 2.5 price is never charged because the buyer never accepts), net +0.5; delivered = after
+  `bond_v2_accept` and a final `bond_v2_settle` that claims and closes the deal, buyer net -2.5 and seller net +2.5 (its bond
+  comes back). The script's own scene checks exactly these numbers.
 - Ctrl+C (or `POST http://127.0.0.1:8791/stop`) stops the seller and deletes the throwaway key.
 
 ## On mainnet
