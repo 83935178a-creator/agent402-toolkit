@@ -25,7 +25,7 @@ if (cmd === 'register') {
   if ('error' in a) { console.error(a.error); console.log(CHECK_HELP); process.exitCode = 2; }
   else {
     try {
-      const r = await check402UrlWithPrices(a.url, a.method === 'POST' ? { method: 'POST', body: a.body } : {});
+      const r = await check402UrlWithPrices(a.url, a.method === 'POST' ? { method: 'POST', body: a.body } : a.discovery ? { bazaarInput: true } : {});
       const list = r.findings;
       if (a.discovery) list.push(...(await checkDiscoveryUrl(a.url, { paid: { method: a.method, usdcAmounts: r.usdcAmounts } })));
       console.log(a.json ? findingsJson(a.url, list) : formatFindings(list, a.discovery ? { method: a.method, url: a.url, discovery: true } : { method: a.method, url: a.url }));

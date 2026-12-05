@@ -151,9 +151,8 @@ make('pay-server', {
   dependencies: deps('pay-server', { '@agent402-dev/bond-client': `^${versionOf('bond-client')}` }),
 }, ['bond-client']);
 
-// Framework tools (approvals 142 and 149): new packages, so their FIRST version is published by hand by the maintainer
-// (npm trusted publishing needs the package to exist). They are built and smoke-checked here; release.yml stages them only
-// after that first publish (docs/npm/framework-tools-0.1.0.md).
+// Framework tools (approvals 142 and 149): their first version (0.1.0) was published by hand by the maintainer on 2026-12-05
+// (npm trusted publishing needs the package to exist). Later versions are staged by release.yml like the other packages.
 const peersOf = (p: string) => (JSON.parse(readFileSync(`packages/${p}/package.json`, 'utf8')) as { peerDependencies?: Record<string, string>; peerDependenciesMeta?: Record<string, unknown> });
 const onlyIndex = { '.': { types: './dist/index.d.ts', default: './dist/index.js' } };
 make('ai-sdk-tools', {

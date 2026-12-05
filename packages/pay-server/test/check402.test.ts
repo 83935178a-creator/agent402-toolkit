@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { describe, expect, it } from 'vitest';
 import { encodePaymentRequiredHeader } from '@x402/core/http';
-import { check402Url, check402UrlWithPrices, CHECK_HELP, checkDiscoveryUrl, errorJson, findingsJson, formatFindings, inspect402, inspectDiscovery, openapiMatchPath, paidUsdc402, parseCheckArgs, wantsCheckHelp, type Answer } from '@agent402-dev/pay-server/check402';
+import { bazaarInputRequest, check402Url, check402UrlWithPrices, CHECK_HELP, checkDiscoveryUrl, errorJson, findingsJson, formatFindings, inspect402, inspectDiscovery, openapiMatchPath, paidUsdc402, parseCheckArgs, wantsCheckHelp, type Answer } from '@agent402-dev/pay-server/check402';
 
 const SOL = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp';
 const USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
@@ -401,5 +401,68 @@ describe('check402 upto and permit2 (queue 405, @x402/evm and @x402/svm 2.31 sou
   });
   it('an unknown scheme is still a fix', () => {
     expect(codes(answer(pr({ accepts: [base({ scheme: 'stream' })] })))).toContain('fix:scheme');
+  });
+});
+
+describe('extensions.bazaar info.input request with --discovery (PC-1205-b, x402 #3104)', () => {
+  const bzGet = (q: Record<string, unknown>) => pr({ extensions: { bazaar: { info: { input: { type: 'http', method: 'GET', queryParams: q } }, schema: {} } } });
+  const hdr = (p: unknown) => encodePaymentRequiredHeader(p as never);
+  const serve = (second: number) => {
+    const urls: string[] = [];
+    const fake = (async (u: string, init?: RequestInit) => {
+      urls.push(String(u));
+      expect(new Headers(init?.headers).has('payment-signature')).toBe(false);
+      expect(new Headers(init?.headers).has('x-payment')).toBe(false);
+      if (urls.length === 1) return new Response('{}', { status: 402, headers: { 'payment-required': hdr(bzGet({ symbol: 'SOL', n: 2 })) } });
+      return new Response('nope', { status: second });
+    }) as unknown as typeof fetch;
+    return { urls, fake };
+  };
+  it('builds the GET from queryParams on the same origin and path; POST is reported, other shapes are ignored', () => {
+    expect(bazaarInputRequest(URL0, hdr(bzGet({ symbol: 'SOL', n: 2, deep: { x: 1 } })))).toEqual({ method: 'GET', url: `${URL0}?symbol=SOL&n=2` });
+    expect(bazaarInputRequest(`${URL0}?symbol=SOL`, hdr(bzGet({ symbol: 'SOL' })))).toBeNull();
+    expect(bazaarInputRequest(URL0, hdr(bzGet({})))).toBeNull();
+    expect(bazaarInputRequest(URL0, hdr(pr({ extensions: { bazaar: { info: { input: { type: 'http', method: 'POST', bodyType: 'json', body: {} } } } } })))).toEqual({ method: 'POST' });
+    expect(bazaarInputRequest(URL0, hdr(pr()))).toBeNull();
+    expect(bazaarInputRequest(URL0, null)).toBeNull();
+    expect(bazaarInputRequest(URL0, 'not base64 json')).toBeNull();
+  });
+  it('default check stays one request with the same findings', async () => {
+    const { urls, fake } = serve(400);
+    const list = await check402Url(URL0, {}, fake);
+    expect(urls).toEqual([URL0]);
+    expect(list.map((x) => x.code).filter((c) => c.startsWith('bazaar_input'))).toEqual([]);
+  });
+  it('with bazaarInput: one more GET; not 402 is a note, 402 is ok, never a fix', async () => {
+    const a = serve(400);
+    const l1 = (await check402UrlWithPrices(URL0, { bazaarInput: true }, a.fake)).findings.map((x) => `${x.level}:${x.code}`);
+    expect(a.urls).toEqual([URL0, `${URL0}?symbol=SOL&n=2`]);
+    expect(l1).toContain('note:bazaar_input_not_402');
+    expect(l1.filter((x) => x.startsWith('fix:'))).toEqual([]);
+    const b = serve(402);
+    expect((await check402UrlWithPrices(URL0, { bazaarInput: true }, b.fake)).findings.map((x) => `${x.level}:${x.code}`)).toContain('ok:bazaar_input_402');
+  });
+  it('no second request for POST checks, non-402 answers, or a POST input (note only)', async () => {
+    const a = serve(400);
+    await check402UrlWithPrices(URL0, { method: 'POST', body: '{}', bazaarInput: true }, a.fake);
+    expect(a.urls).toHaveLength(1);
+    let n = 0;
+    const ok200 = (async () => { n++; return new Response('{}', { status: 200 }); }) as unknown as typeof fetch;
+    await check402UrlWithPrices(URL0, { bazaarInput: true }, ok200);
+    expect(n).toBe(1);
+    let m = 0;
+    const postIn = (async () => { m++; return new Response('{}', { status: 402, headers: { 'payment-required': hdr(pr({ extensions: { bazaar: { info: { input: { type: 'http', method: 'POST', bodyType: 'json', body: {} } } } } })) } }); }) as unknown as typeof fetch;
+    const l = (await check402UrlWithPrices(URL0, { bazaarInput: true }, postIn)).findings.map((x) => `${x.level}:${x.code}`);
+    expect(m).toBe(1);
+    expect(l).toContain('note:bazaar_input_post');
+  });
+  it('a failed second request is a note, not an error', async () => {
+    let n = 0;
+    const fake = (async () => { n++; if (n === 1) return new Response('{}', { status: 402, headers: { 'payment-required': hdr(bzGet({ q: 'x' })) } }); throw new TypeError('fetch failed'); }) as unknown as typeof fetch;
+    expect((await check402UrlWithPrices(URL0, { bazaarInput: true }, fake)).findings.map((x) => x.code)).toContain('bazaar_input_unreadable');
+  });
+  it('help and README describe the extra GET', () => {
+    expect(CHECK_HELP).toContain('extensions.bazaar info.input');
+    expect(readFileSync('packages/pay-server/README.md', 'utf8')).toContain('bazaar_input_not_402');
   });
 });

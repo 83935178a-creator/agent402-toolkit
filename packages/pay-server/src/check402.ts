@@ -206,7 +206,42 @@ export function paidUsdc402(a: Answer): string[] {
   return out;
 }
 
-export interface CheckOptions { method?: 'GET' | 'POST'; body?: string; timeoutMs?: number }
+export interface CheckOptions { method?: 'GET' | 'POST'; body?: string; timeoutMs?: number; bazaarInput?: boolean }
+
+/** The request a 402's extensions.bazaar info.input asks catalogs and agents to send (PC-1205-b; x402 #3104). A GET input with query parameters
+ *  becomes the checked URL with those parameters set (same origin and path); a POST input is reported without a request; anything else is null. Pure */
+export function bazaarInputRequest(url: string, header: string | null): { method: 'GET'; url: string } | { method: 'POST' } | null {
+  if (!header) return null;
+  let pr: Record<string, unknown>;
+  try { pr = decodePaymentRequiredHeader(header) as unknown as Record<string, unknown>; } catch { return null; }
+  const bz = isObj(pr.extensions) && isObj(pr.extensions.bazaar) ? pr.extensions.bazaar : null;
+  const info = bz && isObj(bz.info) ? bz.info : null;
+  const input = info && isObj(info.input) ? info.input : null;
+  if (!input) return null;
+  if (input.method === 'POST') return { method: 'POST' };
+  if (input.method !== 'GET' || !isObj(input.queryParams)) return null;
+  let u: URL;
+  try { u = new URL(url); } catch { return null; }
+  const before = u.href;
+  for (const [k, v] of Object.entries(input.queryParams)) if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') u.searchParams.set(k, String(v));
+  return u.href === before ? null : { method: 'GET', url: u.href };
+}
+
+/** With --discovery: send the GET in extensions.bazaar info.input once (no payment header, redirects not followed) and say whether it reaches the 402 */
+export async function bazaarInputCheck(url: string, header: string | null, timeoutMs: number, fetchImpl: typeof fetch = fetch): Promise<Finding[]> {
+  const r = bazaarInputRequest(url, header);
+  if (!r) return [];
+  if (r.method === 'POST') return [f('note', 'bazaar_input_post', 'extensions.bazaar info.input declares POST, while this check and catalogs that list the URL use GET. Run the check again with --post \'<example input>\' to see the answer buyers that follow info.input get.')];
+  const q = new URL(r.url).search.slice(0, 120);
+  let status: number;
+  try {
+    const res = await fetchImpl(r.url, { method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(timeoutMs) });
+    status = res.status;
+    await res.body?.cancel().catch(() => undefined);
+  } catch { return [f('note', 'bazaar_input_unreadable', `GET with the query parameters in extensions.bazaar info.input (${q}) failed (network error or timeout).`)]; }
+  if (status === 402) return [f('ok', 'bazaar_input_402', `The GET in extensions.bazaar info.input (${q}) also answers 402.`)];
+  return [f('note', 'bazaar_input_not_402', `The GET in extensions.bazaar info.input (${q}) answered HTTP ${status}, not 402. Catalogs and agents send that example input; make it reach the 402 too.`)];
+}
 
 /** One request to the URL (redirects not followed), then inspect402. Never sends a payment header */
 export async function check402Url(url: string, o: CheckOptions = {}, fetchImpl: typeof fetch = fetch): Promise<Finding[]> {
@@ -241,6 +276,7 @@ export async function check402UrlWithPrices(url: string, o: CheckOptions = {}, f
   const list = inspect402(a, url);
   // A zero price on a request with no input is often a price that depends on the input: say how to look again
   if (method === 'GET' && list.some((x) => x.code === 'amount_zero')) list.push(f('note', 'amount_zero_no_input', 'This request sent no input. If the price depends on the input, run the check again with --post \'<example input>\' (or query parameters) to see the price buyers will get.'));
+  if (o.bazaarInput && method === 'GET' && res.status === 402) list.push(...(await bazaarInputCheck(url, res.headers.get('payment-required'), o.timeoutMs ?? 15_000, fetchImpl)));
   return { findings: list, usdcAmounts: paidUsdc402(a) };
 }
 
@@ -488,5 +524,6 @@ export const CHECK_HELP = `agent402-pay-server check <url> [--post '<json body>'
   --discovery also reads /openapi.json and /.well-known/x402 on the same origin (GET, no payment header)
     the way discovery tools such as x402scan do: x-payment-info on paid operations, a 402 response, version 1 and full resource URLs,
     and whether the listed price matches the USDC amount the 402 asks for (a note when they differ).
+    When the 402's extensions.bazaar info.input is a GET with query parameters, that GET is sent once too (a note when it is not a 402).
   If the request itself fails, --json prints {"error": ..., "fixes": null}.
   Exit code 0 = nothing to fix, 1 = something to fix or the request failed, 2 = usage error.`;

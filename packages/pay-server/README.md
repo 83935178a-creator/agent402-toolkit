@@ -93,7 +93,7 @@ For example, as a GitHub Actions step after your deploy step (the job fails when
   run: npx -y @agent402-dev/pay-server@^0.10.0 check https://your-endpoint.example.com/paid --json
 ```
 
-Add `--discovery` to also read `/openapi.json` and `/.well-known/x402` on the same origin, the two documents discovery tools such as [x402scan](https://github.com/Merit-Systems/x402scan/blob/main/docs/DISCOVERY.md) read before probing the 402: an `x-payment-info` (protocols, USD price) and a `402` response on each paid operation, `version: 1` and full https resource URLs. Two more GET requests, still no payment header; a missing document is a `note`, a malformed one is a `fix`.
+Add `--discovery` to also read `/openapi.json` and `/.well-known/x402` on the same origin, the two documents discovery tools such as [x402scan](https://github.com/Merit-Systems/x402scan/blob/main/docs/DISCOVERY.md) read before probing the 402: an `x-payment-info` (protocols, USD price) and a `402` response on each paid operation, `version: 1` and full https resource URLs. Two more GET requests, still no payment header; a missing document is a `note`, a malformed one is a `fix`. When the 402's `extensions.bazaar` `info.input` is a GET with query parameters, that GET is sent once too (no payment header); a `note` `bazaar_input_not_402` means the example input catalogs send does not reach your 402.
 
 ```sh
 npx -y @agent402-dev/pay-server check https://your-endpoint.example.com/paid --discovery
