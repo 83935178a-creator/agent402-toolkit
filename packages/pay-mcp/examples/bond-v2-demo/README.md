@@ -40,6 +40,25 @@ npx tsx packages/pay-mcp/examples/bond-v2-demo/demo.ts
 The script prints `all checks passed` when every balance matches. Options: `BOND_RPC` (default `http://127.0.0.1:8899`,
 local only) and `BOND_DEMO_PORT` (demo seller port, default 8791).
 
+## Use it from your own agent
+`demo.ts --serve` sets up the same fork wallets and demo seller, then keeps running instead of playing the scene:
+
+```
+npx tsx packages/pay-mcp/examples/bond-v2-demo/demo.ts --serve
+```
+
+It prints an MCP server config (stdio: `npx tsx packages/pay-mcp/src/server.ts` with the env it needs, including a throwaway
+buyer key file) that you can give to any agent framework or MCP host. Your agent then calls `bond_v2_quote`, `bond_v2_start`,
+`bond_v2_result`, `bond_v2_accept` and `bond_v2_settle` itself against `http://127.0.0.1:8791`.
+
+- A job input containing `no-deliver` makes the demo seller break its promise; any other input is delivered (upper-cased).
+- After opening a `no-deliver` deal, `POST http://127.0.0.1:8791/fork/advance` with `{"deal":"<deal>"}` moves the fork clock
+  past `deliver_by + grace` (on mainnet this is a real wait), so the agent can settle.
+- Opening a deal asks for a purchase confirmation through MCP elicitation (a form). If your MCP host cannot show one,
+  `bond_v2_start` answers `confirmation_required` and signs nothing. For this local fork only, you may add
+  `"X402_BOND_CONFIRM_ABOVE_USD": "3"` to the env so the 2.5 USDC demo purchase does not need it.
+- Ctrl+C (or `POST http://127.0.0.1:8791/stop`) stops the seller and deletes the throwaway key.
+
 ## On mainnet
 The same steps with two Agent402 demo wallets (both sides run by Agent402): transaction links on the demo page.
 Run locally, the script prints fork transaction signatures (they do not exist on mainnet).

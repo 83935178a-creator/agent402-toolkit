@@ -5,13 +5,16 @@
 //
 //   surfpool start --network mainnet --no-tui      (another terminal)
 //   npx tsx packages/pay-mcp/examples/bond-v2-demo/demo.ts   (from the repo root, after npm install)
+//   ... demo.ts --serve   keeps the fork wallets and the demo seller running and prints an MCP server config, so an agent
+//                         built with any framework can call the same tools itself (see README, "Use it from your own agent").
 //
 // The fork loads the Bond v2 program exactly as deployed on mainnet. Keys are created now and funded with Surfpool
 // cheatcodes; the script refuses to run against any non-local RPC. Prints public addresses and amounts only.
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Connection, Keypair, LAMPORTS_PER_SOL, PublicKey, Transaction } from '@solana/web3.js';
 import { getAccount, getAssociatedTokenAddressSync, TOKEN_PROGRAM_ID } from '@solana/spl-token';
 import nacl from 'tweetnacl';
@@ -36,6 +39,7 @@ const conn = new Connection(RPC, 'confirmed');
 const USDC = new PublicKey('EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v');
 const U = 1_000_000n;
 const PORT = Number(process.env.BOND_DEMO_PORT ?? 8791);
+const SERVE = process.argv.includes('--serve');
 const BASE = `http://127.0.0.1:${PORT}`;
 const PROGRAM = v2.BOND_V2_PROGRAM_ID;
 // Same terms as the mainnet demo. The program requires the seller bond to be at most 20% of the price.
@@ -97,6 +101,7 @@ interface Job { input: string; jobHash: Uint8Array; nonce: bigint; marked?: { re
 const jobs = new Map<string, Job>();
 let silentNext = false;
 const silent = new Set<string>();
+let stopServe = () => {};
 let nonceSeq = BigInt(Date.now());
 const http = createServer(async (req, res) => {
   const body = await new Promise<string>((ok) => { let s = ''; req.on('data', (c) => (s += c)); req.on('end', () => ok(s)); });
@@ -120,7 +125,8 @@ const http = createServer(async (req, res) => {
       t.partialSign(seller);
       const deal = v2.dealOfV2(ref).toBase58();
       jobs.set(deal, { input, jobHash, nonce });
-      if (silentNext) { silent.add(deal); silentNext = false; }
+      // --serve: the agent picks the scene through its job input ("no-deliver" = the seller breaks its promise)
+      if (silentNext || (SERVE && /no-deliver/i.test(input))) { silent.add(deal); silentNext = false; }
       return send(200, { deal, nonce: String(nonce), jobHash: job.toHex(jobHash), transaction: t.serialize({ requireAllSignatures: false }).toString('base64'),
         terms: { price: quote.price, sellerBond: quote.sellerBond, buyerDeposit: quote.buyerDeposit, deliverBy: String(deliverBy), grace: quote.grace, reviewWindow: quote.reviewWindow, sellerShareBps: 0, arbiter: null, arbiterWindow: '0' } });
     }
@@ -140,6 +146,16 @@ const http = createServer(async (req, res) => {
       }
       return send(200, { deal, status: 'ok', result: j.marked.result, outputHash: job.toHex(j.marked.outputHash), sellerSignature: j.marked.sig, markTx: null });
     }
+    if (SERVE && req.url === '/stop' && req.method === 'POST') { send(200, { stopping: true }); stopServe(); return; }
+    if (SERVE && req.url === '/fork/advance' && req.method === 'POST') {
+      // local fork only: move the clock past deliver_by + grace of one deal (on mainnet this is a real wait)
+      const { deal } = JSON.parse(body) as { deal: string };
+      const info = await conn.getAccountInfo(new PublicKey(deal));
+      if (!info) return send(404, { error: 'unknown deal' });
+      const md = v2.markDeadlineV2(v2.decodeDealV2(info.data));
+      await timeTravel(md + 2n);
+      return send(200, { deal, clock: String(await nowChain()), markDeadline: String(md) });
+    }
     send(404, { error: 'not found' });
   } catch (e) { send(500, { error: (e as Error).message }); }
 });
@@ -153,6 +169,23 @@ writeFileSync(keyPath, JSON.stringify(Array.from(buyer.secretKey)));
 try {
   const env = { X402_BOND_SELLERS: seller.publicKey.toBase58(), X402_BOND_MAX_USD: '3', X402_MAX_USD_PER_DAY: '5', X402_ALLOWED_DOMAINS: `127.0.0.1:${PORT}`,
     X402_BOND_V2_PROGRAM: PROGRAM.toBase58() };
+  if (SERVE) {
+    const server = [new URL('../../src/server.ts', import.meta.url), new URL('../../packages/pay-mcp/src/server.ts', import.meta.url)].map((u) => fileURLToPath(u)).find((f) => existsSync(f));
+    if (!server) throw new Error('pay-mcp src/server.ts not found next to this example');
+    const config = { mcpServers: { 'agent402-pay': { command: 'npx', args: ['tsx', server], env: { ...env, X402_KEYPAIR_PATH: keyPath, X402_RPC_URL: RPC, X402_HISTORY_PATH: join(dir, 'history.jsonl') } } } };
+    const configPath = join(dir, 'mcp-config.json');
+    writeFileSync(configPath, JSON.stringify(config, null, 2));
+    console.log(`\n== serving (local fork only; Ctrl+C or POST ${BASE}/stop removes the throwaway key and stops the demo seller)`);
+    console.log(`demo seller ${BASE} | job input containing "no-deliver" = the seller will not deliver`);
+    console.log(`after opening a no-deliver deal: POST ${BASE}/fork/advance {"deal":"<deal>"} moves the fork clock past deliver_by + grace`);
+    console.log(`MCP server config (stdio) for your agent framework: ${configPath}`);
+    console.log(JSON.stringify(config, null, 2));
+    console.log('Purchases ask for confirmation through MCP elicitation (form). If your MCP host cannot show one, bond_v2_start answers');
+    console.log('confirmation_required and signs nothing; for this local fork only you may add "X402_BOND_CONFIRM_ABOVE_USD": "3" to the env.');
+    await new Promise<void>((ok) => { stopServe = ok; process.once('SIGINT', () => ok()); process.once('SIGTERM', () => ok()); });
+    console.log('stopped');
+    process.exitCode = 0;
+  } else {
   const policy = policyFromEnv(env);
   const wallet = await loadWallet(keyPath, policy, RPC);
   const history = jsonlHistory(join(dir, 'history.jsonl'), () => policy.mints);
@@ -255,9 +288,10 @@ try {
   }
   console.log('\n== delivered and accepted');
   await accept();
+  }
 } finally {
   http.close();
   rmSync(dir, { recursive: true, force: true });
 }
-console.log(failed ? `\n${failed} check(s) FAILED` : '\nall checks passed');
+if (!SERVE) console.log(failed ? `\n${failed} check(s) FAILED` : '\nall checks passed');
 process.exit(failed ? 1 : 0);
