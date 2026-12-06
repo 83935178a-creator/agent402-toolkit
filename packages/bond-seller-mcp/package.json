@@ -15,7 +15,7 @@
   },
   "dependencies": {
     "@agent402-dev/bond-client": "0.4.1",
-    "@agent402-dev/pay-server": "0.15.0",
+    "@agent402-dev/pay-server": "0.15.1",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@solana/web3.js": "^1.98.0",
     "zod": "^4.6.7",
