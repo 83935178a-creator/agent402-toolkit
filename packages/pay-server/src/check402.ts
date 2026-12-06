@@ -339,6 +339,36 @@ export function findingsJson(url: string, list: Finding[]): string {
 }
 
 /** JSON report when the request itself failed (network error, timeout): no findings, fixes null */
+/** Network failure causes a seller should see instead of a bare "fetch failed" (same codes as pay-mcp request_failed) */
+const REQUEST_FAILED_HINTS: Record<string, string> = {
+  ENOTFOUND: 'host not found (DNS)',
+  EAI_AGAIN: 'DNS lookup failed temporarily',
+  ECONNREFUSED: 'the server refused the connection',
+  ECONNRESET: 'the connection was reset',
+  ETIMEDOUT: 'the connection timed out',
+  UND_ERR_CONNECT_TIMEOUT: 'connecting timed out',
+  UND_ERR_SOCKET: 'the connection closed',
+  UND_ERR_HEADERS_OVERFLOW: 'response headers are larger than this HTTP client accepts',
+  CERT_HAS_EXPIRED: 'the TLS certificate has expired',
+  DEPTH_ZERO_SELF_SIGNED_CERT: 'the TLS certificate is self-signed',
+  SELF_SIGNED_CERT_IN_CHAIN: 'the TLS certificate chain contains a self-signed certificate',
+  UNABLE_TO_VERIFY_LEAF_SIGNATURE: 'the TLS certificate chain is incomplete (missing intermediate certificate)',
+  ERR_TLS_CERT_ALTNAME_INVALID: 'the TLS certificate does not cover this host name',
+  TimeoutError: 'no answer before the deadline',
+};
+/** "Request failed: <code> (<what it means>)" from a fetch exception; the cause code comes from undici's error.cause */
+export function requestFailedMessage(e: unknown): string {
+  const err = (e && typeof e === 'object' ? e : {}) as { name?: unknown; message?: unknown; code?: unknown; cause?: { code?: unknown; message?: unknown } | null };
+  const cause = err.cause && typeof err.cause === 'object' ? err.cause : null;
+  const code = typeof cause?.code === 'string' ? cause.code
+    : typeof err.code === 'string' ? err.code
+    : err.name === 'TimeoutError' || err.name === 'AbortError' ? String(err.name)
+    : null;
+  const raw = String(typeof cause?.message === 'string' ? cause.message : typeof err.message === 'string' ? err.message : String(e)).replace(/\s+/g, ' ').slice(0, 160);
+  if (!code) return `Request failed: ${raw}`;
+  return `Request failed: ${code} (${REQUEST_FAILED_HINTS[code] ?? raw})`;
+}
+
 export function errorJson(url: string, message: string): string {
   return JSON.stringify({ url, fixes: null, error: message, findings: [], signedOrPaid: false }, null, 2);
 }

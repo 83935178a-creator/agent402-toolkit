@@ -136,7 +136,9 @@ const http = createServer(async (req, res) => {
       if (!j) return send(404, { error: 'unknown deal' });
       if (silent.has(deal)) return send(503, { error: 'not delivered (demo seller breaks its promise on purpose)' });
       const d = v2.decodeDealV2((await conn.getAccountInfo(new PublicKey(deal)))!.data);
-      if (!(await job.verifyDeliverSignatureV2(d.buyer.toBase58(), deal, BASE, expires, signature))) return send(401, { error: 'bad signature' });
+      // Check the request's expiry against chain time, as the buyer's tool sets it from chain time (on this fork the clock
+      // is moved ahead of the wall clock to pass deadlines without waiting).
+      if (!(await job.verifyDeliverSignatureV2(d.buyer.toBase58(), deal, BASE, expires, signature, Number(await nowChain())))) return send(401, { error: 'bad signature' });
       if (!j.marked) {
         const result = j.input.toUpperCase();
         const outputHash = await job.outputHashV2(deal, j.jobHash, 'ok', result);

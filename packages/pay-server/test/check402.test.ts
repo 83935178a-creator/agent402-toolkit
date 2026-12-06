@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { describe, expect, it } from 'vitest';
 import { encodePaymentRequiredHeader } from '@x402/core/http';
-import { bazaarInputRequest, check402Url, check402UrlWithPrices, CHECK_HELP, checkDiscoveryUrl, errorJson, findingsJson, formatFindings, inspect402, inspectDiscovery, openapiMatchPath, paidUsdc402, parseCheckArgs, wantsCheckHelp, type Answer } from '@agent402-dev/pay-server/check402';
+import { bazaarInputRequest, check402Url, check402UrlWithPrices, CHECK_HELP, checkDiscoveryUrl, errorJson, findingsJson, formatFindings, inspect402, inspectDiscovery, openapiMatchPath, paidUsdc402, parseCheckArgs, requestFailedMessage, wantsCheckHelp, type Answer } from '@agent402-dev/pay-server/check402';
 
 const SOL = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp';
 const USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
@@ -479,5 +479,28 @@ describe('extensions.bazaar info.input request with --discovery (PC-1205-b, x402
   it('help and README describe the extra GET', () => {
     expect(CHECK_HELP).toContain('extensions.bazaar info.input');
     expect(readFileSync('packages/pay-server/README.md', 'utf8')).toContain('bazaar_input_not_402');
+  });
+});
+
+// Queue 492 (12-07): `check` printed "Request failed: fetch failed" for every network problem; a seller checking
+// their own URL needs the cause (DNS, refused, TLS certificate) — same cause codes as pay-mcp request_failed.
+describe('check: request failure cause (queue 492)', () => {
+  it('names the undici cause code and what it means', () => {
+    const f = (code: string) => Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error(`x ${code}`), { code }) });
+    expect(requestFailedMessage(f('ENOTFOUND'))).toBe('Request failed: ENOTFOUND (host not found (DNS))');
+    expect(requestFailedMessage(f('CERT_HAS_EXPIRED'))).toBe('Request failed: CERT_HAS_EXPIRED (the TLS certificate has expired)');
+    expect(requestFailedMessage(f('UNABLE_TO_VERIFY_LEAF_SIGNATURE'))).toContain('missing intermediate certificate');
+    expect(requestFailedMessage(f('ESOMETHING'))).toBe('Request failed: ESOMETHING (x ESOMETHING)');
+    expect(requestFailedMessage(Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' }))).toBe('Request failed: TimeoutError (no answer before the deadline)');
+    expect(requestFailedMessage(new Error('plain'))).toBe('Request failed: plain');
+    expect(requestFailedMessage('odd')).toBe('Request failed: odd');
+  });
+  it('real fetch: a refused connection shows ECONNREFUSED, not only "fetch failed"', async () => {
+    const srv = createServer();
+    await new Promise<void>((r) => srv.listen(0, '127.0.0.1', () => r()));
+    const port = (srv.address() as { port: number }).port;
+    await new Promise<void>((r) => srv.close(() => r()));
+    const e = await fetch(`http://127.0.0.1:${port}/paid`).then(() => null, (x: unknown) => x);
+    expect(requestFailedMessage(e)).toBe('Request failed: ECONNREFUSED (the server refused the connection)');
   });
 });
