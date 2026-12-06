@@ -6,6 +6,7 @@ import { PublicKey, Transaction, type TransactionInstruction } from '@solana/web
 import * as bond from '@agent402-dev/bond-client';
 import { t2, timeline } from '@agent402-dev/bond-client/rules';
 import { JOB_MAX_INPUT, JOB_PROTOCOL, type JobDelivery, type JobOpen, type JobQuote, verifyDeliverSignature } from '@agent402-dev/bond-client/job';
+import { readBodyCapped } from './body.js';
 
 /** Beta cap of the deployed program for USDC deals (per deal, smallest units). */
 const USDC_BETA_CAP = 100_000_000n;
@@ -423,8 +424,7 @@ export function bondJobService(o: BondJobHandlerOptions) {
 
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
   const body = async (req: Request) => {
-    const t = await req.text();
-    if (t.length > JOB_MAX_INPUT * 4 + 1_024) throw Object.assign(new Error('body too large'), { status: 413 });
+    const t = await readBodyCapped(req, JOB_MAX_INPUT * 4 + 1_024);
     try { return JSON.parse(t || '{}') as Record<string, unknown>; } catch { throw Object.assign(new Error('invalid JSON'), { status: 400 }); }
   };
   const store = o.seller.store;
@@ -546,7 +546,7 @@ export function bondJobService(o: BondJobHandlerOptions) {
           if (all.filter((j) => j.buyer === buyer && metaOf(j).unconfirmed).length >= maxUnconfirmed) {
             return json(403, { error: 'this buyer has received work without confirming before; no new deals' });
           }
-          const jobs = all.filter(active);
+          const jobs = all.filter((j) => active(j) && !j.settleTx);
           if (jobs.length >= total) return json(429, { error: 'too many deals in progress; try again later' });
           if (jobs.filter((j) => j.buyer === buyer).length >= perBuyer) return json(429, { error: 'too many deals in progress for this buyer' });
           const p = await o.seller.prepareOpen(buyer, { input });

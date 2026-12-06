@@ -9,6 +9,7 @@ import {
   jobHashV2, outputHashV2, outputMessageV2, toBase64, toHex, fromHex, verifyDeliverSignatureV2,
 } from '@agent402-dev/bond-client/job-v2';
 import { admissionGate, JobFailed, JobPending, memoryBondStore, type BondJob, type BondJobStore } from './bond.js';
+import { readBodyCapped } from './body.js';
 
 export { JobFailed, JobPending };
 
@@ -280,6 +281,8 @@ const FAILED_TEXT = 'The seller could not complete this job. Do not accept.';
 export function bondJobServiceV2(o: BondJobV2Options) {
   const base = (o.basePath ?? '').replace(/\/+$/, '');
   const ttl = o.prepareTtlSeconds ?? 600;
+  // A seller-signed open transaction can still land for a while after it is prepared: never forget a deal before that
+  if (ttl < 300) throw new Error('prepareTtlSeconds is at least 300 (an open transaction can land for a while after it is prepared)');
   const timeoutMs = (o.jobTimeoutSeconds ?? 120) * 1000;
   const maxAttempts = Math.max(1, o.maxAttempts ?? 3);
   const perBuyer = o.maxPendingPerBuyer ?? 3, total = o.maxPending ?? 50, maxUnconfirmed = o.maxUnconfirmedPerBuyer ?? 2;
@@ -357,8 +360,7 @@ export function bondJobServiceV2(o: BondJobV2Options) {
     const route = url.pathname.slice(base.length);
     try {
       const body = async () => {
-        const t = await req.text();
-        if (t.length > JOB_MAX_INPUT_V2 * 4 + 1_024) throw Object.assign(new Error('body too large'), { status: 413 });
+        const t = await readBodyCapped(req, JOB_MAX_INPUT_V2 * 4 + 1_024);
         try { return JSON.parse(t || '{}') as Record<string, unknown>; } catch { throw Object.assign(new Error('invalid JSON'), { status: 400 }); }
       };
       if (req.method === 'GET' && route === '/quote') {
@@ -378,7 +380,8 @@ export function bondJobServiceV2(o: BondJobV2Options) {
         return admit(async () => {
           const all = await store.list();
           if (all.filter((j) => j.buyer === buyer && metaOf(j).unconfirmed).length >= maxUnconfirmed) return json(403, { error: 'this buyer has received work without accepting before; no new deals' });
-          const live = all.filter(active);
+          // A settled deal (only a claim left, e.g. a buyer payout account that cannot receive) does not hold a slot
+          const live = all.filter((j) => active(j) && !j.settleTx);
           if (live.length >= total) return json(429, { error: 'too many deals in progress; try again later' });
           if (live.filter((j) => j.buyer === buyer).length >= perBuyer) return json(429, { error: 'too many deals in progress for this buyer' });
           return json(200, await s.prepareOpen(buyer, input));

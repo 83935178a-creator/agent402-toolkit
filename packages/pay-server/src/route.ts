@@ -10,6 +10,7 @@ import type { DiscoveryConfig } from './discovery.js';
 import type { BondExtensionConfig } from './bond-ext.js';
 import { decodePaymentRequiredHeader, decodePaymentSignatureHeader, encodePaymentRequiredHeader } from '@x402/core/http';
 import { BASE_MAINNET, BASE_SEPOLIA, BASE_USDC, createEvmPaymentGate, type BaseNetwork, type EvmChainReader, type EvmFacilitatorSpec, type EvmPaymentGate, type EvmGateConfig } from './evm.js';
+import { readBodyCapped } from './body.js';
 
 /** Throw from `run` when a request cannot be done (answered 422; the payment is not settled). */
 export class RequestRefused extends Error {
@@ -148,7 +149,7 @@ export function paidRouteHandler(route: PaidRoute, options: () => PaidRouteOptio
     let body: string | undefined;
     if (req.method === 'GET') input = route.fromQuery ? route.fromQuery(url.searchParams) : null;
     else if (req.method === 'POST') {
-      body = await req.text();
+      try { body = await readBodyCapped(req, MAX_BODY * 4); } catch { return json(413, { error: 'too_large' }); }
       if (body.length > MAX_BODY) return json(413, { error: 'too_large' });
       input = body.trim() ? body : null;
     } else return json(405, { error: 'method_not_allowed', allow: route.fromQuery ? 'GET, POST' : 'POST' });

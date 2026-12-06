@@ -390,13 +390,25 @@ export function openapiMatchPath(doc: Record<string, unknown>, paid: string[], r
     try { path = new URL(sv.url, 'https://base.invalid').pathname; } catch { continue; }
     bases.add(path.replace(/\/+$/, ''));
   }
-  const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const full = (base: string, p: string) => base + (p.startsWith('/') ? p : '/' + p);
   for (const base of bases) for (const p of paid) if (full(base, p) === reqPath) return p;
+  // Segment by segment (no regex over the whole template: a hostile document cannot make matching slow).
+  // A segment that is exactly {name} matches any one segment; a segment with text and parameters matches literally around them.
+  const segMatch = (t: string, s: string) => {
+    if (/^\{[^/{}]+\}$/.test(t)) return s.length > 0;
+    if (!t.includes('{')) return t === s;
+    const parts = t.split(/\{[^/{}]+\}/);
+    if (parts.length > 4) return false;
+    if (!s.startsWith(parts[0]) || !s.endsWith(parts[parts.length - 1])) return false;
+    let at = parts[0].length;
+    for (const mid of parts.slice(1, -1)) { const i = s.indexOf(mid, at + 1); if (i < 0) return false; at = i + mid.length; }
+    return s.length - parts[parts.length - 1].length > at;
+  };
+  const reqSegs = reqPath.split('/');
   for (const base of bases) for (const p of paid) {
     if (!p.includes('{')) continue;
-    const re = new RegExp('^' + full(base, p).split(/(\{[^/{}]+\})/).map((part) => /^\{[^/{}]+\}$/.test(part) ? '[^/]+' : esc(part)).join('') + '$');
-    if (re.test(reqPath)) return p;
+    const tSegs = full(base, p).split('/');
+    if (tSegs.length === reqSegs.length && tSegs.every((t, i) => segMatch(t, reqSegs[i]))) return p;
   }
   return null;
 }

@@ -287,7 +287,10 @@ export async function verifyPaymentHeader(header: string, resourcePath: string, 
   }
   const tx = (payload.payload as { transaction?: unknown }).transaction;
   if (typeof tx !== 'string' || !tx) return { kind: 'payment_required', reason: 'invalid_payload', message: 'payload.transaction is missing. No payment was taken.' };
-  const key = await sha256Hex(`${d.cfg.network}|${tx}`);
+  // Replay key over the decoded bytes: two Base64 spellings of one transaction (padding, whitespace) are one payment
+  let canonical = tx;
+  try { canonical = btoa(atob(tx.replace(/\s+/g, ''))); } catch { /* not Base64: the facilitator refuses it */ }
+  const key = await sha256Hex(`${d.cfg.network}|${canonical}`);
 
   const claim = await d.ledger.claim(key, d.nowMs);
   if (!claim.ok) return { kind: 'conflict', state: claim.state };
