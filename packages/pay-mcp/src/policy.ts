@@ -147,11 +147,20 @@ export function policyFromEnv(env: PolicyEnv): PayPolicy {
     maxUsdPerRecipientPerDay: Number(env.X402_MAX_USD_PER_RECIPIENT_PER_DAY) > 0 ? Number(env.X402_MAX_USD_PER_RECIPIENT_PER_DAY) : null,
     maxPreqPerRecipientPerDay: atomic(env.X402_MAX_PREQ_PER_RECIPIENT_PER_DAY_ATOMIC),
     lock: lockPolicyFromEnv(env),
-    confirmAboveUsd: env.X402_CONFIRM_ABOVE_USD ? Number(env.X402_CONFIRM_ABOVE_USD) : null,
+    confirmAboveUsd: confirmAboveUsdOf(env.X402_CONFIRM_ABOVE_USD),
     tokenLimits: { PREQ: limitsFor('PREQ'), A402: limitsFor('A402') },
     prefer,
     warnings,
   };
+}
+
+/** X402_CONFIRM_ABOVE_USD: a number 0 or more. Anything else stops the server (a typo must never turn confirmation off) */
+function confirmAboveUsdOf(raw: string | undefined): number | null {
+  const t = (raw ?? '').trim();
+  if (!t) return null;
+  const n = Number(t);
+  if (!Number.isFinite(n) || n < 0) throw new Error(`X402_CONFIRM_ABOVE_USD must be a number of USD (0 or more), got "${t.slice(0, 20)}"`);
+  return n;
 }
 
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]']);

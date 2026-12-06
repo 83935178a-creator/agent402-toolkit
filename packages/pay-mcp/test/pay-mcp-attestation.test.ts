@@ -32,7 +32,9 @@ describe('pay-mcp attestation (offline, opt-in)', () => {
   it('policy: off unless valid signer keys are listed; REQUIRED only counts with signers', () => {
     expect(attestationPolicyFromEnv({})).toEqual({ signers: [], required: false });
     expect(attestationPolicyFromEnv({ X402_ATTESTATION_REQUIRED: 'on' })).toEqual({ signers: [], required: false });
-    expect(attestationPolicyFromEnv({ X402_ATTESTATION_SIGNERS: `${PAYTO}, not-a-key`, X402_ATTESTATION_REQUIRED: 'on' })).toEqual({ signers: [PAYTO], required: true });
+    // 185: a malformed signer key stops the server instead of being dropped (it could switch REQUIRED off)
+    expect(() => attestationPolicyFromEnv({ X402_ATTESTATION_SIGNERS: `${PAYTO}, not-a-key`, X402_ATTESTATION_REQUIRED: 'on' })).toThrow(/not a base58 public key/);
+    expect(attestationPolicyFromEnv({ X402_ATTESTATION_SIGNERS: `${PAYTO}, `, X402_ATTESTATION_REQUIRED: 'on' })).toEqual({ signers: [PAYTO], required: true });
   });
 
   it('check: ALLOW passes, WARN confirms, BLOCK and every bad case refuse', async () => {

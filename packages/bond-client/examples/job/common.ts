@@ -58,15 +58,24 @@ export function signDeliver(kp: Keypair, deal: string, sellerUrl: string, expire
   return { deal, expires, signature };
 }
 
+/** A seller answer is read for at most 60 s and 1 MB, and redirects are not followed */
+const ANSWER_MS = 60_000, ANSWER_BYTES = 1_000_000;
+async function readJson(r: Response): Promise<unknown> {
+  if (Number(r.headers.get('content-length') ?? 0) > ANSWER_BYTES) throw new Error('answer too large');
+  const t = await r.text();
+  if (t.length > ANSWER_BYTES) throw new Error('answer too large');
+  return JSON.parse(t);
+}
+
 export async function postJson<T>(url: string, body: unknown): Promise<T> {
-  const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-  const j = (await r.json()) as T & { error?: string };
+  const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), redirect: 'error', signal: AbortSignal.timeout(ANSWER_MS) });
+  const j = (await readJson(r)) as T & { error?: string };
   if (!r.ok) throw new Error(`${url}: ${j.error ?? r.status}`);
   return j;
 }
 
 export async function getJson<T>(url: string): Promise<T> {
-  const r = await fetch(url);
+  const r = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(ANSWER_MS) });
   if (!r.ok) throw new Error(`${url}: ${r.status}`);
-  return (await r.json()) as T;
+  return (await readJson(r)) as T;
 }

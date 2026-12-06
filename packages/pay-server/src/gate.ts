@@ -281,8 +281,16 @@ export function createPaymentGate(c: GateConfig): PaymentGate {
         return paymentRequired(resourceUrl, q, { reason: v.reason, message: `Payment was not accepted (${v.reason}). ${NOT_CHARGED}` }, v.reason);
       }
 
-      // 2) Handler (time limit). No settlement on failure, timeout, or a 4xx/5xx response
       const payment = v.payment;
+      // A retry after an unknown settlement result: decide from the chain BEFORE doing the work again, so the work only
+      // runs for a payment that landed (and never twice for one that did not)
+      let preSettled: Awaited<ReturnType<typeof settleVerified>> | null = null;
+      if (payment.settleUnknownSince !== null) {
+        preSettled = await settleVerified(payment, { ...d, nowMs: now() });
+        if (preSettled.kind === 'payment_required') return paymentRequired(resourceUrl, q, { reason: preSettled.reason, message: `Payment was not settled (${preSettled.reason}). ${NOT_CHARGED}` }, preSettled.reason);
+        if (preSettled.kind === 'unavailable') return json(503, { error: 'settlement_pending', message: 'The settlement result is not known yet. Retry with the same PAYMENT-SIGNATURE shortly; it will be judged from the chain (if it settled you get the resource; if it never lands before it expires, no payment is taken).' });
+      }
+      // 2) Handler (time limit). No settlement on failure, timeout, or a 4xx/5xx response
       // Copy of the request for the receipt's request body hash (the handler may read the original body)
       const reqCopy = c.receipts && req.body ? req.clone() : null;
       const info: PaymentInfo = { asset: payment.accepted.asset, amount: payment.accepted.amount, payTo: payment.accepted.payTo, network: payment.accepted.network };
@@ -294,21 +302,25 @@ export function createPaymentGate(c: GateConfig): PaymentGate {
           new Promise<never>((_, rej) => { timer = setTimeout(() => rej(new Error('__handler_timeout__')), c.handlerTimeoutMs ?? 40_000); }),
         ]);
       } catch (e) {
-        await ledger.release(payment.key);
         const timeout = (e as Error).message === '__handler_timeout__';
-        return json(timeout ? 504 : 502, { error: timeout ? 'handler_timeout' : 'handler_failed', message: `The resource could not be produced. The payment was not settled. ${NOT_CHARGED}` });
+        // Already paid on chain: keep the payment usable for one more try instead of releasing it
+        if (preSettled) { await ledger.markSettleUnknown(payment.key, payment.settleUnknownSince!); return json(timeout ? 504 : 502, { error: timeout ? 'handler_timeout' : 'handler_failed', message: 'The resource could not be produced. The payment is on chain; retry with the same PAYMENT-SIGNATURE.' }); }
+        // A timed-out handler may still be running: keep the claim (it lapses after 2 minutes) so the same payment cannot start it again meanwhile
+        if (!timeout) await ledger.release(payment.key);
+        return json(timeout ? 504 : 502, { error: timeout ? 'handler_timeout' : 'handler_failed', message: `The resource could not be produced. The payment was not settled. ${NOT_CHARGED}${timeout ? ' The same payment can be retried after about 2 minutes.' : ''}` });
       } finally {
         if (timer) clearTimeout(timer);
       }
       if (res.status >= 400) {
-        await ledger.release(payment.key);
+        if (preSettled) await ledger.markSettleUnknown(payment.key, payment.settleUnknownSince!);
+        else await ledger.release(payment.key);
         const h = new Headers(res.headers);
         h.set('x-payment-status', 'not-settled');
         return new Response(res.body, { status: res.status, headers: h });
       }
 
       // 3) Settle (+ decide on-chain if it fails or the result is unknown)
-      const s = await settleVerified(payment, { ...d, nowMs: now() });
+      const s = preSettled ?? await settleVerified(payment, { ...d, nowMs: now() });
       if (s.kind === 'payment_required') return paymentRequired(resourceUrl, q, { reason: s.reason, message: `Payment was not settled (${s.reason}). ${NOT_CHARGED}` }, s.reason);
       if (s.kind === 'unavailable') return json(503, { error: 'settlement_pending', message: 'The settlement result is not known yet. Retry with the same PAYMENT-SIGNATURE shortly; it will be judged from the chain (if it settled you get the resource; if it never lands before it expires, no payment is taken).' });
       await ledger.fulfill(payment.key, now());

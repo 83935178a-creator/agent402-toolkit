@@ -36,7 +36,20 @@ export interface EvmFacilitatorSpec { name: string; url?: string; client?: Facil
 /** Reads whether an EIP-3009 authorization was used (true), is unused (false), or could not be read (null) */
 export interface EvmChainReader {
   authorizationUsed(asset: string, from: string, nonce: string): Promise<boolean | null>;
+  /**
+   * Recommended: whether the transaction that used this authorization moved exactly `value` of `asset` from `from` to `to`
+   * (true), the authorization is unused or was used for another transfer or cancelled (false), or it cannot be told (null).
+   * A used nonce alone is not a payment: the buyer can spend or cancel the same nonce elsewhere. When this method is
+   * missing, the gate falls back to authorizationUsed (weaker).
+   */
+  authorizationPaid?(asset: string, from: string, nonce: string, to: string, value: string): Promise<boolean | null>;
 }
+
+const TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+const AUTHORIZATION_USED_TOPIC = '0x98de503528ee59b575ef0c0a2576a82497bfc029a5685b209e9ec333479b10a5';
+/** Blocks searched back for the AuthorizationUsed event (about 5 hours on Base; many RPCs cap one eth_getLogs at 10,000) */
+const AUTH_LOG_LOOKBACK = 9_000n;
+const topicOf = (addr: string) => `0x${addr.slice(2).toLowerCase().padStart(64, '0')}`;
 
 const AUTHORIZATION_STATE = '0xe94a0102'; // authorizationState(address,bytes32)
 const HEX20 = /^0x[0-9a-fA-F]{40}$/;
@@ -45,7 +58,33 @@ export const isEvmAddress = (s: unknown): s is string => typeof s === 'string' &
 
 /** EvmChainReader over a JSON-RPC endpoint (eth_call, read only) */
 export function rpcEvmChain(rpcUrl: string, f: typeof fetch = fetch): EvmChainReader {
-  return {
+  const call = async (method: string, params: unknown[]): Promise<unknown> => {
+    const r = await f(rpcUrl, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), signal: AbortSignal.timeout(15_000) });
+    const j = (await r.json()) as { result?: unknown; error?: unknown };
+    if (j.error || j.result === undefined) throw new Error(`rpc ${method} failed`);
+    return j.result;
+  };
+  const reader: EvmChainReader = {
+    async authorizationPaid(asset, from, nonce, to, value) {
+      if (!HEX20.test(asset) || !HEX20.test(from) || !HEX32.test(nonce) || !HEX20.test(to) || !/^\d+$/.test(value)) return null;
+      const used = await reader.authorizationUsed(asset, from, nonce);
+      if (used !== true) return used;
+      try {
+        const latest = BigInt(String(await call('eth_blockNumber', [])));
+        const fromBlock = latest > AUTH_LOG_LOOKBACK ? latest - AUTH_LOG_LOOKBACK : 0n;
+        const logs = (await call('eth_getLogs', [{ address: asset, fromBlock: `0x${fromBlock.toString(16)}`, toBlock: 'latest', topics: [AUTHORIZATION_USED_TOPIC, topicOf(from), nonce.toLowerCase()] }])) as { transactionHash?: string }[];
+        if (!Array.isArray(logs) || !logs.length) return null;
+        for (const l of logs) {
+          if (typeof l.transactionHash !== 'string') continue;
+          const rc = (await call('eth_getTransactionReceipt', [l.transactionHash])) as { status?: string; logs?: { address?: string; topics?: string[]; data?: string }[] } | null;
+          if (!rc || rc.status !== '0x1') continue;
+          const paid = (rc.logs ?? []).some((x) => (x.address ?? '').toLowerCase() === asset.toLowerCase() && x.topics?.[0] === TRANSFER_TOPIC
+            && x.topics?.[1]?.toLowerCase() === topicOf(from) && x.topics?.[2]?.toLowerCase() === topicOf(to) && typeof x.data === 'string' && /^0x[0-9a-fA-F]*$/.test(x.data) && BigInt(x.data === '0x' ? 0 : x.data) === BigInt(value));
+          if (paid) return true;
+        }
+        return false;
+      } catch { return null; }
+    },
     async authorizationUsed(asset, from, nonce) {
       if (!HEX20.test(asset) || !HEX20.test(from) || !HEX32.test(nonce)) return null;
       const data = AUTHORIZATION_STATE + from.slice(2).toLowerCase().padStart(64, '0') + nonce.slice(2).toLowerCase();
@@ -57,6 +96,7 @@ export function rpcEvmChain(rpcUrl: string, f: typeof fetch = fetch): EvmChainRe
       } catch { return null; }
     },
   };
+  return reader;
 }
 
 export interface EvmGateConfig {
@@ -199,12 +239,17 @@ export function createEvmPaymentGate(c: EvmGateConfig): EvmPaymentGate {
     });
   }
 
-  /** Polls authorizationState after a reported settlement */
+  /** Whether this authorization paid us: the transfer itself when the reader can tell, else only that the nonce was used */
+  const paidOnChain = (auth: Authorization): Promise<boolean | null> =>
+    (chain.authorizationPaid
+      ? chain.authorizationPaid(usdc.address, auth.from, auth.nonce, c.payTo, auth.value)
+      : chain.authorizationUsed(usdc.address, auth.from, auth.nonce)).catch(() => null);
+  /** Polls the chain after a reported settlement */
   async function usedOnChain(auth: Authorization, delays: number[]): Promise<boolean | null> {
     let last: boolean | null = null;
     for (const wait of delays) {
       if (wait) await new Promise((r) => setTimeout(r, wait));
-      last = await chain.authorizationUsed(usdc.address, auth.from, auth.nonce).catch(() => null);
+      last = await paidOnChain(auth);
       if (last) return true;
     }
     return last;
@@ -243,7 +288,9 @@ export function createEvmPaymentGate(c: EvmGateConfig): EvmPaymentGate {
 
       // A previous settlement result is unknown: decide on-chain only (never settle twice)
       if (claim.state === 'settle_unknown') {
-        const used = await chain.authorizationUsed(usdc.address, auth.from, auth.nonce).catch(() => null);
+        const used = await paidOnChain(auth);
+        // false = no payment to us (unused, or spent on another transfer or cancelled). Refused once the authorization has expired;
+        // before that it stays pending (an unused authorization can still land)
         if (used === false && BigInt(auth.validBefore) * 1000n <= BigInt(now())) {
           await ledger.release(key);
           return refuse('payment_expired', 'This payment did not land on chain and has expired; please pay again.');
@@ -274,9 +321,10 @@ export function createEvmPaymentGate(c: EvmGateConfig): EvmPaymentGate {
           new Promise<never>((_, rej) => { timer = setTimeout(() => rej(new Error('__handler_timeout__')), c.handlerTimeoutMs ?? 40_000); }),
         ]);
       } catch (e) {
-        if (claim.state !== 'settle_unknown') await ledger.release(key);
-        else await ledger.markSettleUnknown(key, claim.since);
         const timeout = (e as Error).message === '__handler_timeout__';
+        // A timed-out handler may still be running: keep the claim (it lapses after 2 minutes) so the same payment cannot start it again meanwhile
+        if (claim.state !== 'settle_unknown') { if (!timeout) await ledger.release(key); }
+        else await ledger.markSettleUnknown(key, claim.since);
         return json(timeout ? 504 : 502, { error: timeout ? 'handler_timeout' : 'handler_failed', message: `The resource could not be produced.${claim.state === 'settle_unknown' ? ' The payment is on chain; retry with the same PAYMENT-SIGNATURE.' : ` The payment was not settled. ${NOT_CHARGED}`}` });
       } finally {
         if (timer) clearTimeout(timer);
@@ -307,7 +355,7 @@ export function createEvmPaymentGate(c: EvmGateConfig): EvmPaymentGate {
           confirmation = used ? 'confirmed' : 'pending';
         } else {
           if (s && !s.success) said = s.errorReason ?? 'settle_failed';
-          const used = await chain.authorizationUsed(usdc.address, auth.from, auth.nonce).catch(() => null);
+          const used = await paidOnChain(auth);
           if (used === true) {
             settlement = { success: true, transaction: s?.transaction ?? '', network: c.network as Network, payer: auth.from } as SettleResponse;
             confirmation = 'confirmed';

@@ -9,6 +9,12 @@ import { SOLANA_MAINNET, USDC_MAINNET, type ChainReader, type ChainTx, type Ledg
 import { clearSupportedCache } from '@agent402-dev/pay-server/x402';
 import { ataOf, SPL_TOKEN } from '@agent402-dev/pay-server/chain';
 import { type PaidRoute, paidRouteHandler, RequestRefused, storageLedger } from '@agent402-dev/pay-server/route';
+import { presentSignatures } from '@agent402-dev/pay-server/x402';
+
+/** 185: a settled transaction carries the buyer's own signature (the gate checks it); the fake facilitator records it here */
+let lastBuyerSigs: string[] = [];
+const buyerSigsOf = (p: unknown) => { try { return presentSignatures(((p as { payload?: { transaction?: string } }).payload?.transaction) ?? ''); } catch { return []; } };
+
 
 /** A tiny input rule for the tests: {"signatures":[...]} with base58 strings, 1 to 20 */
 function check(input: string): string | null {
@@ -30,7 +36,7 @@ function fac() {
   const client: FacilitatorClient = {
     async getSupported() { return { kinds: [{ x402Version: 2, scheme: 'exact', network: SOLANA_MAINNET, extra: { feePayer: FEE } }], extensions: [], signers: {} } as SupportedResponse; },
     async verify() { calls.verify++; return { isValid: true, payer: 'P' } as never; },
-    async settle(): Promise<SettleResponse> { calls.settle++; return { success: true, transaction: 'SETTLED', network: SOLANA_MAINNET as SettleResponse['network'], payer: 'P' }; },
+    async settle(payload: unknown): Promise<SettleResponse> { calls.settle++; lastBuyerSigs = buyerSigsOf(payload); return { success: true, transaction: 'SETTLED', network: SOLANA_MAINNET as SettleResponse['network'], payer: 'P' }; },
   };
   return { client, calls };
 }
@@ -46,7 +52,7 @@ async function setup(run: PaidRoute['run'] = async () => ({ receipts: ['ok'] }))
     postTokenBalances: [{ accountIndex: 1, mint: USDC_MAINNET.mint, owner: PAY_TO, amount: '50000' }],
   };
   const chain: ChainReader = {
-    async loadTx(s) { return s === 'SETTLED' ? settled : null; },
+    async loadTx(s) { return s === 'SETTLED' ? { ...settled, signatures: ['SETTLED', ...lastBuyerSigs] } : null; },
     async recentSignatures() { return []; },
     async accounts(addrs) { return { slot: 1, accounts: addrs.map((a) => (a === usdcAta ? { owner: SPL_TOKEN, data: new Uint8Array(165) } : null)) }; },
   };
@@ -166,7 +172,7 @@ describe('signed receipts through the route', () => {
     const f = fac();
     const usdcAta = await ataOf(PAY_TO, USDC_MAINNET.mint, SPL_TOKEN);
     const chain: ChainReader = {
-      async loadTx(s) { return s === 'SETTLED' ? { signature: 'SETTLED', err: false, accountKeys: ['FEE'], signatures: ['SETTLED'], preTokenBalances: [{ accountIndex: 1, mint: USDC_MAINNET.mint, owner: PAY_TO, amount: '0' }], postTokenBalances: [{ accountIndex: 1, mint: USDC_MAINNET.mint, owner: PAY_TO, amount: '50000' }] } : null; },
+      async loadTx(s) { return s === 'SETTLED' ? { signature: 'SETTLED', err: false, accountKeys: ['FEE'], signatures: ['SETTLED', ...lastBuyerSigs], preTokenBalances: [{ accountIndex: 1, mint: USDC_MAINNET.mint, owner: PAY_TO, amount: '0' }], postTokenBalances: [{ accountIndex: 1, mint: USDC_MAINNET.mint, owner: PAY_TO, amount: '50000' }] } : null; },
       async recentSignatures() { return []; },
       async accounts(addrs) { return { slot: 1, accounts: addrs.map((a) => (a === usdcAta ? { owner: SPL_TOKEN, data: new Uint8Array(165) } : null)) }; },
     };

@@ -31,7 +31,11 @@ export interface AttestationPolicy {
 export interface AttestationEnv { X402_ATTESTATION_SIGNERS?: string; X402_ATTESTATION_REQUIRED?: string }
 
 export function attestationPolicyFromEnv(env: AttestationEnv): AttestationPolicy {
-  const signers = (env.X402_ATTESTATION_SIGNERS ?? '').split(',').map((s) => s.trim()).filter((s) => B58.test(s));
+  const listed = (env.X402_ATTESTATION_SIGNERS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+  // A key that is not a base58 public key stops the server: dropping it silently could switch X402_ATTESTATION_REQUIRED off
+  const bad = listed.filter((s) => !B58.test(s));
+  if (bad.length) throw new Error(`X402_ATTESTATION_SIGNERS: not a base58 public key: ${bad.map((b) => b.slice(0, 12)).join(', ')}`);
+  const signers = listed;
   return { signers, required: signers.length > 0 && (env.X402_ATTESTATION_REQUIRED ?? '').trim().toLowerCase() === 'on' };
 }
 

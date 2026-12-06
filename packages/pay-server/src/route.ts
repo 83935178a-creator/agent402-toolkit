@@ -49,6 +49,12 @@ export interface LedgerStorage {
   get(key: string): Promise<LedgerEntry | undefined>;
   put(key: string, e: LedgerEntry): Promise<void>;
   delete(key: string): Promise<void>;
+  /**
+   * Strongly recommended: read, apply ledgerClaim(entry, nowMs), write and return its result in ONE atomic step
+   * (for example a single Durable Object method). Without it two requests carrying the same payment can both pass
+   * the check between the read and the write.
+   */
+  claim?(key: string, nowMs: number): Promise<ReturnType<typeof ledgerClaim>['result']>;
 }
 
 /**
@@ -58,7 +64,10 @@ export interface LedgerStorage {
 export function storageLedger(s: LedgerStorage): X402Ledger {
   const k = (key: string) => `x402:${key}`;
   return {
-    async claim(key, now) { const r = ledgerClaim(await s.get(k(key)), now); await s.put(k(key), r.next); return r.result; },
+    async claim(key, now) {
+      if (s.claim) return s.claim(k(key), now);
+      const r = ledgerClaim(await s.get(k(key)), now); await s.put(k(key), r.next); return r.result;
+    },
     async markSettleUnknown(key, now) { await s.put(k(key), { state: 'settle_unknown', at: now }); },
     async fulfill(key, now) { await s.put(k(key), { state: 'fulfilled', at: now }); },
     async release(key) { const e = await s.get(k(key)); if (e?.state === 'in_progress') await s.delete(k(key)); },

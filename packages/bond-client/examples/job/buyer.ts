@@ -14,6 +14,9 @@ export interface BuyerLimits {
   /** Minimum seller bond as a share of the price, in basis points (500 = 5%). */
   minBondBps: bigint;
   maxDeliverSeconds: bigint;
+  /** The token you agreed to pay with (mint address) and its token program. The seller's quote must use exactly these */
+  mint: string;
+  tokenProgram: string;
 }
 
 export interface BuyOptions {
@@ -37,6 +40,9 @@ export function checkQuote(q: Quote, l: BuyerLimits) {
   if (dep > l.maxDeposit || dep > price) throw new Error(`deposit ${dep} not acceptable`);
   if (bondAmt * 10_000n < price * l.minBondBps) throw new Error(`seller bond ${bondAmt} below limit`);
   if (BigInt(q.deliverSeconds) > l.maxDeliverSeconds) throw new Error('delivery time above limit');
+  // The seller chooses nothing you did not approve: the token and its program are pinned here
+  if (q.mint !== l.mint) throw new Error(`mint ${q.mint} is not the one you approved`);
+  if (q.tokenProgram !== l.tokenProgram) throw new Error(`token program ${q.tokenProgram} is not the one you approved`);
 }
 
 /** Rebuilds the expected `open` instruction and refuses anything else. */
@@ -68,10 +74,11 @@ export async function buy(o: BuyOptions): Promise<BuyResult> {
   const res = await postJson<OpenResponse>(`${o.sellerUrl}/open`, { buyer: o.buyer.publicKey.toBase58(), input: o.input });
   const terms = termsFromJson(res.terms);
   const now = await chainNow(o.conn);
+  // deliverBy is bound to the quote's own delivery time (not only to your overall maximum)
   if (
     terms.price !== BigInt(q.price) || terms.sellerBond !== BigInt(q.sellerBond) || terms.buyerDeposit !== BigInt(q.buyerDeposit) ||
     terms.lateWindow !== BigInt(q.lateWindow) || terms.payWindow !== BigInt(q.payWindow) ||
-    terms.deliverBy <= now || terms.deliverBy > now + o.limits.maxDeliverSeconds + 120n
+    terms.deliverBy <= now || terms.deliverBy > now + BigInt(q.deliverSeconds) + 120n || terms.deliverBy > now + o.limits.maxDeliverSeconds + 120n
   ) throw new Error('terms differ from the quote');
   const ref: bond.DealRef = { seller, buyer: o.buyer.publicKey, mint: new PublicKey(q.mint), tokenProgram: new PublicKey(q.tokenProgram), nonce: BigInt(res.nonce) };
   const tx = Transaction.from(Buffer.from(res.transaction, 'base64'));

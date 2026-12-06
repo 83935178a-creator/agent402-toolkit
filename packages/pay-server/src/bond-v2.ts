@@ -8,7 +8,7 @@ import {
   JOB_MAX_INPUT_V2, JOB_PROTOCOL_V2, type JobDeliveryV2, type JobOpenV2, type JobQuoteV2, type JobStatusV2, type JobTermsV2,
   jobHashV2, outputHashV2, outputMessageV2, toBase64, toHex, fromHex, verifyDeliverSignatureV2,
 } from '@agent402-dev/bond-client/job-v2';
-import { JobFailed, JobPending, memoryBondStore, type BondJob, type BondJobStore } from './bond.js';
+import { admissionGate, JobFailed, JobPending, memoryBondStore, type BondJob, type BondJobStore } from './bond.js';
 
 export { JobFailed, JobPending };
 
@@ -286,6 +286,7 @@ export function bondJobServiceV2(o: BondJobV2Options) {
   const GIVE_UP_BEFORE = 1800n;
   const s = o.seller;
   const store = s.store;
+  const admit = admissionGate(store);
   const q = s.quote();
   const withShare = q.sellerShareBps > 0 && q.arbiter === null;
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -373,12 +374,15 @@ export function bondJobServiceV2(o: BondJobV2Options) {
         try { buyer = new PublicKey(String(b.buyer)).toBase58(); } catch { return json(400, { error: 'buyer must be a Solana address' }); }
         if (o.allowBuyer && !(await o.allowBuyer(buyer))) return json(403, { error: 'this seller does not take deals from this buyer' });
         if (o.validateInput) { const why = await o.validateInput(input); if (why) return json(400, { error: why.slice(0, 300) }); }
-        const all = await store.list();
-        if (all.filter((j) => j.buyer === buyer && metaOf(j).unconfirmed).length >= maxUnconfirmed) return json(403, { error: 'this buyer has received work without accepting before; no new deals' });
-        const live = all.filter(active);
-        if (live.length >= total) return json(429, { error: 'too many deals in progress; try again later' });
-        if (live.filter((j) => j.buyer === buyer).length >= perBuyer) return json(429, { error: 'too many deals in progress for this buyer' });
-        return json(200, await s.prepareOpen(buyer, input));
+        // Count and prepare one request at a time: concurrent requests must not all pass one stale count
+        return admit(async () => {
+          const all = await store.list();
+          if (all.filter((j) => j.buyer === buyer && metaOf(j).unconfirmed).length >= maxUnconfirmed) return json(403, { error: 'this buyer has received work without accepting before; no new deals' });
+          const live = all.filter(active);
+          if (live.length >= total) return json(429, { error: 'too many deals in progress; try again later' });
+          if (live.filter((j) => j.buyer === buyer).length >= perBuyer) return json(429, { error: 'too many deals in progress for this buyer' });
+          return json(200, await s.prepareOpen(buyer, input));
+        });
       }
       if (req.method === 'POST' && route === '/deliver') {
         const b = await body();

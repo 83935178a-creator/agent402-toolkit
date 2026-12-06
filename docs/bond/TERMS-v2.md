@@ -43,7 +43,7 @@ Rounding remainders go to the buyer.
 
 ## 5. What the bond does and does not protect
 
-The bond protects the buyer only when the seller does not mark delivery in time. A seller who marks a result that is not useful keeps its bond unless an arbiter decides otherwise. A seller that is online can always keep its bond: by marking delivery in time, whatever it marks, or by releasing the deal before the mark deadline (each side then gets its own money back). A buyer who keeps delivered work without accepting loses at most the non-refundable share. The hashes prove what was committed, not that it is good.
+The bond protects the buyer only when the seller does not mark delivery in time. A seller who marks a result that is not useful keeps its bond unless an arbiter decides otherwise. In a deal without an arbiter, a seller that is online can always keep its bond: by marking delivery in time, whatever it marks, or by releasing the deal before the mark deadline (each side then gets its own money back). With an arbiter, the seller cannot release the deal alone, and the arbiter may give the locked funds, the bond included, to the buyer. A buyer who keeps delivered work without accepting loses at most the non-refundable share. The hashes prove what was committed, not that it is good.
 
 ## 6. What the program does not do
 

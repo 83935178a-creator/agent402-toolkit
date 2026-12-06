@@ -10,6 +10,12 @@ import { clearSupportedCache } from '@agent402-dev/pay-server/x402';
 import { ataOf, SPL_TOKEN } from '@agent402-dev/pay-server/chain';
 import { BASE_MAINNET, BASE_SEPOLIA, BASE_USDC } from '@agent402-dev/pay-server/evm';
 import { type PaidRoute, paidRouteHandler, plainPriceText, storageLedger, withPlainPriceMessage } from '@agent402-dev/pay-server/route';
+import { presentSignatures } from '@agent402-dev/pay-server/x402';
+
+/** 185: a settled transaction carries the buyer's own signature (the gate checks it); the fake facilitator records it here */
+let lastBuyerSigs: string[] = [];
+const buyerSigsOf = (p: unknown) => { try { return presentSignatures(((p as { payload?: { transaction?: string } }).payload?.transaction) ?? ''); } catch { return []; } };
+
 
 const pk = () => Keypair.generate().publicKey.toBase58();
 const PAY_TO = pk();
@@ -22,7 +28,7 @@ async function setup(plainPriceMessage?: boolean) {
   const client: FacilitatorClient = {
     async getSupported() { return { kinds: [{ x402Version: 2, scheme: 'exact', network: SOLANA_MAINNET, extra: { feePayer: FEE } }], extensions: [], signers: {} } as SupportedResponse; },
     async verify() { return { isValid: true, payer: 'P' } as never; },
-    async settle(): Promise<SettleResponse> { return { success: true, transaction: 'SETTLED', network: SOLANA_MAINNET as SettleResponse['network'], payer: 'P' }; },
+    async settle(payload: unknown): Promise<SettleResponse> { lastBuyerSigs = buyerSigsOf(payload); return { success: true, transaction: 'SETTLED', network: SOLANA_MAINNET as SettleResponse['network'], payer: 'P' }; },
   };
   const usdcAta = await ataOf(PAY_TO, USDC_MAINNET.mint, SPL_TOKEN);
   const settled: ChainTx = {
@@ -31,7 +37,7 @@ async function setup(plainPriceMessage?: boolean) {
     postTokenBalances: [{ accountIndex: 1, mint: USDC_MAINNET.mint, owner: PAY_TO, amount: '50000' }],
   };
   const chain: ChainReader = {
-    async loadTx(s) { return s === 'SETTLED' ? settled : null; },
+    async loadTx(s) { return s === 'SETTLED' ? { ...settled, signatures: ['SETTLED', ...lastBuyerSigs] } : null; },
     async recentSignatures() { return []; },
     async accounts(addrs) { return { slot: 1, accounts: addrs.map((a) => (a === usdcAta ? { owner: SPL_TOKEN, data: new Uint8Array(165) } : null)) }; },
   };

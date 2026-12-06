@@ -54,26 +54,40 @@ export interface JobSchema {
 }
 const typeOf = (v: unknown) => (v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v);
 
-/** Problems of `value` against `schema` (empty = matches). Unknown keywords are ignored. */
+/** Limits of a schema check: nesting depth, values visited and problems listed (a result cannot make the check run without bound) */
+export const SCHEMA_LIMITS = { depth: 32, nodes: 100_000, problems: 100, resultChars: 1_000_000 } as const;
+
+/** Problems of `value` against `schema` (empty = matches). Unknown keywords are ignored. Only own properties count;
+ *  numbers outside the safe integer range never match (JSON numbers that large lose precision when parsed). */
 export function schemaProblems(value: unknown, schema: JobSchema, path = '$'): string[] {
   const out: string[] = [];
+  const budget = { nodes: 0 };
+  walk(value, schema, path, 0, out, budget);
+  return out.length > SCHEMA_LIMITS.problems ? [...out.slice(0, SCHEMA_LIMITS.problems), `and ${out.length - SCHEMA_LIMITS.problems} more`] : out;
+}
+
+function walk(value: unknown, schema: JobSchema, path: string, depth: number, out: string[], budget: { nodes: number }): void {
+  if (out.length > SCHEMA_LIMITS.problems) return;
+  if (++budget.nodes > SCHEMA_LIMITS.nodes) { if (!out.includes('result is too large to check')) out.push('result is too large to check'); return; }
+  if (depth > SCHEMA_LIMITS.depth) { out.push(`${path} is nested too deeply`); return; }
+  if (typeof value === 'number' && Number.isFinite(value) && Number.isInteger(value) && !Number.isSafeInteger(value)) { out.push(`${path} is an integer outside the safe range (send large amounts as decimal strings)`); return; }
   if (schema.type) {
     const t = typeOf(value);
     const ok = schema.type === 'integer' ? Number.isInteger(value) : schema.type === t;
-    if (!ok) return [`${path} must be ${schema.type}`];
+    if (!ok) { out.push(`${path} must be ${schema.type}`); return; }
   }
   if (schema.enum && !schema.enum.some((e) => JSON.stringify(e) === JSON.stringify(value))) out.push(`${path} is not an allowed value`);
   if (typeOf(value) === 'object') {
     const o = value as Record<string, unknown>;
-    for (const k of schema.required ?? []) if (!(k in o)) out.push(`${path}.${k} is missing`);
-    for (const [k, s] of Object.entries(schema.properties ?? {})) if (k in o) out.push(...schemaProblems(o[k], s, `${path}.${k}`));
+    for (const k of schema.required ?? []) if (!Object.hasOwn(o, k)) out.push(`${path}.${k} is missing`);
+    for (const [k, s] of Object.entries(schema.properties ?? {})) if (Object.hasOwn(o, k)) walk(o[k], s, `${path}.${k}`, depth + 1, out, budget);
   }
-  if (Array.isArray(value) && schema.items) value.forEach((v, i) => out.push(...schemaProblems(v, schema.items!, `${path}[${i}]`)));
-  return out;
+  if (Array.isArray(value) && schema.items) for (let i = 0; i < value.length && out.length <= SCHEMA_LIMITS.problems; i++) walk(value[i], schema.items, `${path}[${i}]`, depth + 1, out, budget);
 }
 
 /** Whether a delivered result (a string) parses as JSON and matches the schema. */
 export function matchesJobSchema(result: string, schema: JobSchema): string[] {
+  if (result.length > SCHEMA_LIMITS.resultChars) return [`result is longer than ${SCHEMA_LIMITS.resultChars} characters`];
   let v: unknown;
   try { v = JSON.parse(result); } catch { return ['result is not JSON']; }
   return schemaProblems(v, schema);

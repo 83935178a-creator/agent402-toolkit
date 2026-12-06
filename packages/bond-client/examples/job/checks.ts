@@ -27,12 +27,14 @@ t('other buyer token account rejected', () => checkOpenTx(mk([bond.open(ref, ter
 t('extra instruction rejected', () => checkOpenTx(mk([bond.open(ref, terms), bond.open({ ...ref, nonce: 8n }, terms)]), expected, seller.publicKey), true);
 t('buyer as fee payer rejected', () => { const tx = new Transaction().add(bond.open(ref, terms)); tx.recentBlockhash = BH; tx.feePayer = buyer.publicKey; tx.partialSign(seller); checkOpenTx(Transaction.from(tx.serialize({ requireAllSignatures: false, verifySignatures: false })), expected, seller.publicKey); }, true);
 t('forged seller signature rejected', () => { const tx = mk([bond.open(ref, terms)]); tx.signatures[0].signature = Buffer.alloc(64, 1); checkOpenTx(tx, expected, seller.publicKey); }, true);
-const lim = { maxPrice: 25n * U, maxDeposit: 10n * U, minBondBps: 500n, maxDeliverSeconds: 3600n };
-const q = { protocol: bond.JOB_PROTOCOL as typeof bond.JOB_PROTOCOL, program: '', seller: '', mint: '', tokenProgram: '', price: String(20n * U), sellerBond: String(2n * U), buyerDeposit: String(5n * U), deliverSeconds: '600', lateWindow: '0', payWindow: '86400' };
+const lim = { maxPrice: 25n * U, maxDeposit: 10n * U, minBondBps: 500n, maxDeliverSeconds: 3600n, mint: bond.MINTS.mainnet.USDC.toBase58(), tokenProgram: TOKEN_PROGRAM_ID.toBase58() };
+const q = { protocol: bond.JOB_PROTOCOL as typeof bond.JOB_PROTOCOL, program: '', seller: '', mint: bond.MINTS.mainnet.USDC.toBase58(), tokenProgram: TOKEN_PROGRAM_ID.toBase58(), price: String(20n * U), sellerBond: String(2n * U), buyerDeposit: String(5n * U), deliverSeconds: '600', lateWindow: '0', payWindow: '86400' };
 t('fair quote accepted', () => checkQuote(q, lim), false);
 t('quote over price limit rejected', () => checkQuote({ ...q, price: String(30n * U) }, lim), true);
 t('quote with bond under 5% rejected', () => checkQuote({ ...q, sellerBond: String(U / 2n) }, lim), true);
 t('quote with deposit over limit rejected', () => checkQuote({ ...q, buyerDeposit: String(11n * U) }, lim), true);
+t('quote with another mint rejected', () => checkQuote({ ...q, mint: seller.publicKey.toBase58() }, lim), true);
+t('quote with another token program rejected', () => checkQuote({ ...q, tokenProgram: seller.publicKey.toBase58() }, lim), true);
 const deal = bond.dealOf(ref);
 const ORIGIN = 'https://seller.example';
 const mine = signDeliver(buyer, deal.toBase58(), ORIGIN);

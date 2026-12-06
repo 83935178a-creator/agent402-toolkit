@@ -25,13 +25,13 @@ Read a seller's x402 payment request (the HTTP 402 answer) the way a buyer's age
 - The [Agent402 Index](https://agent402index.com) checks GET endpoints listed in public catalogs the same way every night (one GET without a payment header; hosts with many endpoints are covered in rotation; POST endpoints are listed, not requested) and shows per host whether buyers' agents can pay as listed, plus a free JSON API (file list: `/api/v0/index.json`). To have a host left out, open an issue here.
 
 ## After it pays: seller bonds (Solana)
-For a job that takes minutes to hours, [Agent402 Bond v2](#agent402-bond-v2-solana-program-beta) lets the seller lock a bond when the deal opens. If the seller does not mark delivery on chain by the deadline plus a grace period, anyone can send the settle transaction and the buyer gets its deposit plus the seller's bond; the buyer's `@agent402-dev/pay-mcp` tools do this without a human step. The program does not judge quality: a seller that marks delivery in time keeps its bond. Replay it on a local mainnet fork, without real funds: [`packages/pay-mcp/examples/bond-v2-demo`](packages/pay-mcp/examples/bond-v2-demo). Internal review only, not independently audited.
+For a job that takes minutes to hours, [Agent402 Bond v2](#agent402-bond-v2-solana-program-beta) lets the seller lock a bond when the deal opens. If the seller does not mark delivery on chain by the deadline plus a grace period, anyone can send the settle transaction and the buyer gets its deposit plus the seller's bond; the buyer's `@agent402-dev/pay-mcp` tools send it without a human step when the agent calls `bond_v2_settle`. The program does not judge quality: a seller that marks delivery in time keeps its bond. Replay it on a local mainnet fork, without real funds: [`packages/pay-mcp/examples/bond-v2-demo`](packages/pay-mcp/examples/bond-v2-demo). Internal review only, not independently audited.
 
 ## Let your AI agent pay for APIs
 [`@agent402-dev/pay-mcp`](packages/pay-mcp) is an MCP server that pays x402 APIs from your own wallet, in USDC on Solana or Base, only within the per-payment and daily limits, domain allowlist and trusted recipients you set. With no configuration, every payment is refused. Public sellers it reads correctly: [Works with](docs/works-with.md).
 
 ## Get paid for your API
-[`@agent402-dev/pay-server`](packages/pay-server) puts an x402 price on a route you already run: it answers with a 402, has a facilitator verify the payment, runs your handler, and settles only if your handler succeeds. USDC on Solana, Base, or both. It takes only your public receiving address.
+[`@agent402-dev/pay-server`](packages/pay-server) puts an x402 price on a route you already run: it answers with a 402, has a facilitator verify the payment, runs your handler, and settles only if your handler succeeds. USDC on Solana, Base, or both. It takes only your public receiving address (an optional receipt-signing key is separate from your wallet).
 
 - Start: [Seller guide](docs/getting-started.md#seller-get-paid-by-ai-agents) · [one paid route](packages/pay-server/README.md#one-paid-route-with-input-checks-optional) · [accept USDC on Base](packages/pay-server/README.md#accept-usdc-on-base-optional)
 - Check your own 402 the way a buyer's agent reads it (no wallet, nothing paid): `npx -y @agent402-dev/pay-server check https://your-endpoint.example.com/paid`
@@ -74,7 +74,7 @@ Since 2026-11-28 03:34 UTC the two services the toolkit developer runs (wallet a
 - It **does not operate a facilitator.** Payment verification and settlement are done by external x402 facilitators (for example PayAI).
 - It **does not hold funds.** Payments go from the buyer's wallet directly to the seller's receiving address. The Bond program's deal vaults are controlled only by the program's rules; no Agent402 key can move them.
 - It **does not exchange** currencies. The PREQ rate is used only to compute a PREQ price; there is no PREQ ↔ USDC conversion.
-- It **does not accept or send payments on anyone's behalf.** The payment MCP signs with your own wallet on your machine; the server SDK takes only your public receiving address.
+- It **does not accept or send payments on anyone's behalf.** The payment MCP signs with your own wallet on your machine; the server SDK takes only your public receiving address, never your wallet key.
 - It **does not judge, score or rate tokens** and gives no investment advice.
 
 ## Amounts and units

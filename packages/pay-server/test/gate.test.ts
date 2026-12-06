@@ -16,6 +16,11 @@ import { checkReceipt } from '@agent402-dev/pay-mcp/receipt';
 import { buildRegistration } from '@agent402-dev/pay-server/register';
 import { verifyRegistration } from '@agent402-dev/pay-mcp/registration';
 
+/** 185: a settled transaction carries the buyer's own signature (the gate checks it); the fake facilitator records it here */
+let lastBuyerSigs: string[] = [];
+const buyerSigsOf = (p: unknown) => { try { return presentSignatures(((p as { payload?: { transaction?: string } }).payload?.transaction) ?? ''); } catch { return []; } };
+
+
 const pk = () => Keypair.generate().publicKey.toBase58();
 const PAY_TO = pk();
 const USDC = { symbol: 'USDC' as const, mint: pk(), decimals: 6, tokenProgram: SPL_TOKEN };
@@ -36,7 +41,8 @@ function fac(feePayer: string, ev: Ev, o: { down?: boolean; verify?: { isValid: 
       return { kinds: [{ x402Version: 2, scheme: 'exact', network: SOLANA_DEVNET, extra: { feePayer } }], extensions: [], signers: {} } as SupportedResponse;
     },
     async verify() { calls.verify++; ev.push(`verify:${feePayer.slice(0, 4)}`); return (o.verify ?? { isValid: true, payer: 'P' }) as never; },
-    async settle(): Promise<SettleResponse> {
+    async settle(payload: unknown): Promise<SettleResponse> {
+      lastBuyerSigs = buyerSigsOf(payload);
       calls.settle++; ev.push('settle');
       if (o.settle === 'fail') return { success: false, errorReason: 'transaction_confirmation_timeout', transaction: '', network: SOLANA_DEVNET as SettleResponse['network'] };
       return { success: true, transaction: 'SETTLED', network: SOLANA_DEVNET as SettleResponse['network'], payer: 'P' };
@@ -65,7 +71,7 @@ async function setup(o: { facs?: { spec: Omit<FacilitatorSpec, 'client'>; f: Ret
   const a402Ata = await ataOf(PAY_TO, A402_TEST.mint, TOKEN_2022);
   const chainTxs = o.chain ?? [];
   const chain: ChainReader = {
-    async loadTx(sig) { return chainTxs.find((t) => t.signature === sig) ?? (sig === 'SETTLED' ? settled(USDC.mint, 20_000n, ['SETTLED']) : null); },
+    async loadTx(sig) { return chainTxs.find((t) => t.signature === sig) ?? (sig === 'SETTLED' ? settled(USDC.mint, 20_000n, ['SETTLED', ...lastBuyerSigs]) : null); },
     async recentSignatures() { return chainTxs.map((t) => t.signature); },
     async accounts(addrs) {
       return { slot: 1, accounts: addrs.map((a) => {

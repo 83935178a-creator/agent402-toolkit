@@ -42,7 +42,37 @@ function hostingBlock(a: Answer, body: Record<string, unknown> | null): string |
 // fixes inside one option that make the official 2.31 scheme client throw after the option was selected (queue 426)
 const FIRST_OPTION_BLOCKING = new Set(['fee_payer', 'eip712_domain', 'upto_facilitator', 'upto_svm_extra']);
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-const f = (level: Level, code: string, message: string): Finding => ({ level, code, message });
+// Messages are capped (a seller's values end up in them, and agents read them); seller values inside are quoted and cut with q()
+// Control characters are replaced too: the CLI prints messages to a terminal or CI log
+const f = (level: Level, code: string, message: string): Finding => {
+  const m = message.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ');
+  return { level, code, message: m.length > 600 ? `${m.slice(0, 600)}…` : m };
+};
+/** A value taken from the seller's answer, as quoted text of at most 80 characters */
+const q = (v: unknown): string => {
+  const cut = (s: string) => (s.length > 80 ? `${s.slice(0, 80)}…` : s);
+  return typeof v === 'string' ? JSON.stringify(cut(v)) : cut(JSON.stringify(v ?? null) ?? 'null');
+};
+/** Reads at most `max` bytes of a body as text and cancels the rest (a hostile server cannot fill memory, compressed or not) */
+async function readTextCapped(res: Response, max: number): Promise<string> {
+  try {
+    if (!res.body) return '';
+    const reader = res.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const room = max - total;
+      chunks.push(value.byteLength > room ? value.subarray(0, room) : value);
+      total += Math.min(value.byteLength, room);
+      if (total >= max) { await reader.cancel().catch(() => undefined); break; }
+    }
+    const out = new Uint8Array(total); let off = 0;
+    for (const c of chunks) { out.set(c, off); off += c.byteLength; }
+    return new TextDecoder().decode(out);
+  } catch { return ''; }
+}
 
 function usdcText(amount: string): string {
   const n = BigInt(amount);
@@ -61,12 +91,12 @@ function checkOption(r: Record<string, unknown>, i: number, v1 = false): Finding
   // UptoSvmScheme): a note, not a fix (queue 405). Other scheme names stay a fix.
   const upto = r.scheme === 'upto' && (network.startsWith('eip155:') || network.startsWith('solana:'));
   if (upto) out.push(f('note', 'scheme_upto', `${p}: scheme "upto" (the buyer authorizes up to amount; the seller settles what was used). The official @x402/evm and @x402/svm clients (2.31) pay it; buyers that pay only "exact" skip this option.`));
-  else if (r.scheme !== 'exact') out.push(f('fix', 'scheme', `${p}: scheme is ${JSON.stringify(r.scheme ?? null)}; buyer tools pay the "exact" scheme.`));
+  else if (r.scheme !== 'exact') out.push(f('fix', 'scheme', `${p}: scheme is ${q(r.scheme ?? null)}; buyer tools pay the "exact" scheme.`));
   if (OLD_NAMES[network]) out.push(f('fix', 'network_name', `${p}: network "${network}" is a v1 name; x402 v2 uses CAIP-2 ("${OLD_NAMES[network]}").`));
   else if (LOOKALIKE[network]) out.push(f('fix', 'network_name', `${p}: network "${network}" is not an x402 network id; buyers that match CAIP-2 skip this option. For ${KNOWN_USDC[LOOKALIKE[network]]?.label ?? 'this network'} use "${LOOKALIKE[network]}".`));
   const known = KNOWN_USDC[network];
   if (!network) out.push(f('fix', 'network_missing', `${p}: network is missing.`));
-  else if (!known && !OLD_NAMES[network] && !LOOKALIKE[network]) out.push(f('note', 'network_other', `${p}: network ${network} is not Solana or Base; buyers limited to those skip this option.`));
+  else if (!known && !OLD_NAMES[network] && !LOOKALIKE[network]) out.push(f('note', 'network_other', `${p}: network ${String(network).slice(0, 80)} is not Solana or Base; buyers limited to those skip this option.`));
   const asset = typeof r.asset === 'string' ? r.asset : '';
   const isUsdc = known && (network.startsWith('eip155:') ? asset.toLowerCase() === known.usdc : asset === known.usdc);
   if (!asset) out.push(f('fix', 'asset_missing', `${p}: asset is missing.`));
@@ -128,7 +158,7 @@ export function inspect402(a: Answer, requestUrl: string): Finding[] {
   // (X-PAYMENT header), so v1 field names are right here — a note, not fixes (queue 404, same reasoning as v1_body_only)
   const v1 = pr.x402Version === 1;
   if (v1) out.push(f('note', 'v1_header', 'PAYMENT-REQUIRED carries an x402 v1 object (x402Version 1, maxAmountRequired, v1 network names). The official @x402/core client (2.31) reads it and pays in v1 form with the X-PAYMENT header; buyers that pay only x402 v2 skip it. Move to the v2 object only together with accepting the v2 PAYMENT-SIGNATURE header.'));
-  else if (pr.x402Version !== 2) out.push(f('fix', 'version', `x402Version is ${JSON.stringify(pr.x402Version ?? null)}; the header format is x402 v2.`));
+  else if (pr.x402Version !== 2) out.push(f('fix', 'version', `x402Version is ${q(pr.x402Version ?? null)}; the header format is x402 v2.`));
   const accepts = Array.isArray(pr.accepts) ? (pr.accepts as unknown[]).filter(isObj) : [];
   if (!accepts.length) out.push(f('fix', 'accepts_empty', 'accepts is empty: there is nothing a buyer can pay.'));
   const perOption = accepts.map((r, i) => checkOption(r, i, v1));
@@ -168,7 +198,7 @@ export function inspect402(a: Answer, requestUrl: string): Finding[] {
     if (!abs) out.push(f('fix', 'resource_url_relative', 'resource.url is a relative path. Some buyers check it against their domain allowlist and refuse; send the full https URL.'));
     else {
       if (abs.protocol !== 'https:' && !['127.0.0.1', 'localhost'].includes(abs.hostname)) out.push(f('fix', 'resource_url_http', 'resource.url uses http. Behind a TLS proxy, let the server see the public https URL (Express with @x402/express: app.set(\'trust proxy\', 1)) or build it from the public https URL; some buyers refuse non-https resource URLs.'));
-      if (abs.hostname !== req.hostname) out.push(f('note', 'resource_url_host', `resource.url is on another host (${abs.hostname}); buyers must allow that host too.`));
+      if (abs.hostname !== req.hostname) out.push(f('note', 'resource_url_host', `resource.url is on another host (${abs.hostname.slice(0, 80)}); buyers must allow that host too.`));
     }
   }
   const desc = res && typeof res.description === 'string' ? res.description.trim() : '';
@@ -280,8 +310,8 @@ export async function check402UrlWithPrices(url: string, o: CheckOptions = {}, f
     if (cause && cause.code === 'UND_ERR_HEADERS_OVERFLOW') return none([f('fix', 'headers_too_large', `The response headers are larger than Node.js fetch accepts (${NODE_HEADERS_MAX} bytes in total, UND_ERR_HEADERS_OVERFLOW). Node-based buyers fail here before they can read the 402; make the PAYMENT-REQUIRED header and the other headers smaller.`)]);
     throw e;
   }
-  if ([301, 302, 303, 307, 308].includes(res.status)) return none([f('fix', 'redirect', `Answered HTTP ${res.status} (redirect to ${res.headers.get('location') ?? '?'}). Buyers check the domain on each hop; list the final URL.`)]);
-  const body = (await res.text().catch(() => '')).slice(0, 20_000);
+  if ([301, 302, 303, 307, 308].includes(res.status)) return none([f('fix', 'redirect', `Answered HTTP ${res.status} (redirect to ${q(res.headers.get('location') ?? '?')}). Buyers check the domain on each hop; list the final URL.`)]);
+  const body = await readTextCapped(res, 20_000);
   const a: Answer = { status: res.status, header: (n) => res.headers.get(n), body };
   const list = inspect402(a, url);
   // A zero price on a request with no input is often a price that depends on the input: say how to look again
@@ -328,7 +358,7 @@ const isLocal = (h: string) => ['127.0.0.1', 'localhost'].includes(h);
 
 function readDoc(a: DocAnswer | null, path: string, code: string, out: Finding[]): Record<string, unknown> | null {
   if (!a) { out.push(f('note', `${code}_unreadable`, `GET ${path} failed (network error or timeout).`)); return null; }
-  if ([301, 302, 303, 307, 308].includes(a.status)) { out.push(f('note', `${code}_redirect`, `GET ${path} answered HTTP ${a.status} (redirect to ${a.location ?? '?'}); serve it on this origin.`)); return null; }
+  if ([301, 302, 303, 307, 308].includes(a.status)) { out.push(f('note', `${code}_redirect`, `GET ${path} answered HTTP ${a.status} (redirect to ${q(a.location ?? '?')}); serve it on this origin.`)); return null; }
   if (a.status !== 200) { out.push(f('note', `${code}_missing`, `GET ${path} answered HTTP ${a.status}.`)); return null; }
   let j: unknown;
   try { j = JSON.parse(a.body); } catch { j = undefined; }
@@ -411,7 +441,7 @@ function inspectOpenapi(doc: Record<string, unknown>, reqPath: string): Finding[
 
 function inspectWellKnown(doc: Record<string, unknown>, req: URL): Finding[] {
   const out: Finding[] = [];
-  if (doc.version !== 1) out.push(f('fix', 'well_known_version', `/.well-known/x402 version is ${JSON.stringify(doc.version ?? null)}; expected 1.`));
+  if (doc.version !== 1) out.push(f('fix', 'well_known_version', `/.well-known/x402 version is ${q(doc.version ?? null)}; expected 1.`));
   const list = Array.isArray(doc.resources) ? doc.resources : null;
   if (!list || !list.length) { out.push(f('fix', 'well_known_resources', '/.well-known/x402 resources must be a non-empty list of URLs.')); return out; }
   let listed = false;
@@ -493,7 +523,7 @@ export async function checkDiscoveryUrl(url: string, o: { timeoutMs?: number; pa
   const get = async (path: string): Promise<DocAnswer | null> => {
     try {
       const res = await fetchImpl(new URL(path, u.origin).toString(), { method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(o.timeoutMs ?? 15_000) });
-      return { status: res.status, body: (await res.text().catch(() => '')).slice(0, 5_000_000), location: res.headers.get('location') };
+      return { status: res.status, body: await readTextCapped(res, 5_000_000), location: res.headers.get('location') };
     } catch { return null; }
   };
   const [openapi, wellKnown] = [await get('/openapi.json'), await get('/.well-known/x402')];

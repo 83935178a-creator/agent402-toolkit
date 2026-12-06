@@ -77,8 +77,15 @@ const isAddr = (v: unknown) => {
   try { addrBytes(v); return true; } catch { return false; }
 };
 
-/** Shape problems of a v2 quote (empty if well formed). Business rules are the buyer's own. */
-export function checkJobQuoteV2(q: unknown): string[] {
+/** Largest delivered result checked or hashed (characters). Larger results are refused before any hashing */
+export const JOB_MAX_RESULT_V2 = 1_000_000;
+
+/**
+ * Shape problems of a v2 quote (empty if well formed). Business rules are the buyer's own.
+ * The quote comes from the seller: pass `expect` to pin the program (and, if you like, the mint and token program) you trust.
+ * Never build or sign an instruction for a program you did not choose yourself; the program receives the signers' authority.
+ */
+export function checkJobQuoteV2(q: unknown, expect?: { program?: string; mint?: string; tokenProgram?: string }): string[] {
   const out: string[] = [];
   const o = (q ?? {}) as Record<string, unknown>;
   if (o.protocol !== JOB_PROTOCOL_V2) out.push(`protocol must be ${JOB_PROTOCOL_V2}`);
@@ -89,6 +96,9 @@ export function checkJobQuoteV2(q: unknown): string[] {
   if (!Number.isInteger(o.sellerShareBps) || (o.sellerShareBps as number) < 0 || (o.sellerShareBps as number) > 10_000) out.push('sellerShareBps must be an integer 0..10000');
   if (o.arbiter !== null && !isAddr(o.arbiter)) out.push('arbiter must be a base58 address or null');
   if (o.description !== undefined && (typeof o.description !== 'string' || [...o.description].length > 500)) out.push('description must be text up to 500 characters');
+  if (expect?.program && o.program !== expect.program) out.push(`program ${String(o.program).slice(0, 44)} is not the expected program ${expect.program}`);
+  if (expect?.mint && o.mint !== expect.mint) out.push(`mint ${String(o.mint).slice(0, 44)} is not the expected mint ${expect.mint}`);
+  if (expect?.tokenProgram && o.tokenProgram !== expect.tokenProgram) out.push(`tokenProgram ${String(o.tokenProgram).slice(0, 44)} is not the expected token program ${expect.tokenProgram}`);
   return out;
 }
 
@@ -201,6 +211,7 @@ export async function checkDeliveryV2(p: {
   if (d.status !== 'ok' && d.status !== 'job_failed') out.push('unknown delivery status');
   if (d.status === 'job_failed') out.push('the seller reports the job failed');
   if (typeof d.result !== 'string') out.push('result must be a string');
+  else if (d.result.length > JOB_MAX_RESULT_V2) out.push(`result is longer than ${JOB_MAX_RESULT_V2} characters`);
   if (typeof d.outputHash !== 'string' || !HEX32.test(d.outputHash)) out.push('outputHash must be 32 bytes as lowercase hex');
   if (out.length) return out;
   const h = await outputHashV2(p.deal, p.jobHash, d.status, d.result);

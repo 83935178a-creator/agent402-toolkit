@@ -48,7 +48,7 @@ seller signature over: 0xff || "agent402-bond-job/2:output:" || deal || ":" || h
 
 ## What the buyer checks
 
-Before signing `open`: the program id is the one in its own code; the terms match the quote; it recomputes `job_hash` from its own input; it rebuilds the `open` instruction (terms, job hash, both payout accounts, its own token account) and compares it byte for byte; only the seller and itself sign; its own spending rules and a human confirmation.
+Before signing `open`: the program id is the one in its own code; the terms match the quote; it recomputes `job_hash` from its own input; it rebuilds the `open` instruction (terms, job hash, both payout accounts, its own token account) and compares the data, the account order and the signer flags with it (the seller's bond source account is taken from the seller's transaction; the program checks that the seller owns it); only the seller and itself sign; its own spending rules, and a human confirmation at or above `X402_BOND_CONFIRM_ABOVE_USD` (default 0: always).
 
 Before `accept`: the output hash recomputed from the received result equals the one in the response and the one stored on chain, the seller's signature is valid, and `status` is `ok`. Otherwise it does not accept.
 

@@ -318,6 +318,10 @@ export async function verifyPaymentHeader(header: string, resourcePath: string, 
  */
 export async function settleVerified(v: VerifiedPayment, d: ProcessDeps): Promise<SettleOutcome> {
   const { accepted, key } = v;
+  // A transaction counts only if it carries a signature from the buyer's own payment transaction: a facilitator (or anyone)
+  // cannot point at an unrelated earlier payment to the same address
+  const mine = new Set((() => { try { return presentSignatures((v.payload.payload as { transaction?: string })?.transaction ?? ''); } catch { return []; } })());
+  const ours = (tx: TxRecordWithInstructions) => tx.signatures.some((x) => mine.has(x));
   /** Not found on-chain → within the validity window, "result unknown" (awaiting recheck); after it, released as "not paid" */
   const unknown = async (facilitatorSaid?: string): Promise<SettleOutcome> => {
     const since = v.settleUnknownSince ?? d.nowMs;
@@ -338,7 +342,7 @@ export async function settleVerified(v: VerifiedPayment, d: ProcessDeps): Promis
   const judgeOnChain = async (facilitatorSaid?: string, reportedTx?: string): Promise<SettleOutcome> => {
     if (reportedTx) {
       const t = await d.loadTx(reportedTx).catch(() => null);
-      if (t && satisfies(t, accepted)) return fromChain(t);
+      if (t && ours(t) && satisfies(t, accepted)) return fromChain(t);
     }
     const tx = await findSettledOnChain(v, d).catch(() => null);
     if (tx && satisfies(tx, accepted)) return fromChain(tx);
@@ -374,7 +378,7 @@ export async function settleVerified(v: VerifiedPayment, d: ProcessDeps): Promis
     confirmed = await d.loadTx(settlement.transaction).catch(() => null);
     if (confirmed) break;
   }
-  if (confirmed && !satisfies(confirmed, accepted)) {
+  if (confirmed && !(ours(confirmed) && satisfies(confirmed, accepted))) {
     await d.ledger.release(key);
     return { kind: 'payment_required', reason: 'onchain_mismatch', message: 'On-chain record shows the receiving address did not receive the required amount.' };
   }

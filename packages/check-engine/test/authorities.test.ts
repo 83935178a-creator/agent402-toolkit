@@ -192,6 +192,17 @@ describe('synthetic accounts', () => {
     expect(r.authorities.metadataUpdate.status).toBe('unverifiable');
   });
 
+  it('pointer to Metaplex metadata that does not decode or belongs to another mint → unverifiable, not a failed report (185)', async () => {
+    const mint = pk(), target = pk();
+    const data = t22Mint([{ type: 18, data: Buffer.concat([Buffer.alloc(32), target.toBuffer()]) }]);
+    const r = await checkSummary(mint.toBase58(), mapFetcher({
+      [mint.toBase58()]: { owner: TOKEN_2022_PROGRAM, data },
+      [target.toBase58()]: { owner: METAPLEX_METADATA_PROGRAM, data: Buffer.alloc(10) },
+    }));
+    expect(r.authorities.metadataUpdate.status).toBe('unverifiable');
+    expect(r.notes.some((n) => n.includes('does not belong to this mint or does not decode'))).toBe(true);
+  });
+
   it('an account that is not a mint → NotAMintError', async () => {
     const a = pk();
     await expect(checkSummary(a.toBase58(), mapFetcher({ [a.toBase58()]: { owner: SPL_TOKEN_PROGRAM, data: Buffer.alloc(165) } })))

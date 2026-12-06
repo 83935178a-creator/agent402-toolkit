@@ -9,6 +9,11 @@ import { createPaymentGate, SETTLE_UNKNOWN_EXPIRY_MS, SOLANA_DEVNET, type ChainR
 import { clearSupportedCache, presentSignatures } from '@agent402-dev/pay-server/x402';
 import { ataOf, SPL_TOKEN, TOKEN_2022 } from '@agent402-dev/pay-server/chain';
 
+/** 185: a settled transaction carries the buyer's own signature (the gate checks it); the fake facilitator records it here */
+let lastBuyerSigs: string[] = [];
+const buyerSigsOf = (p: unknown) => { try { return presentSignatures(((p as { payload?: { transaction?: string } }).payload?.transaction) ?? ''); } catch { return []; } };
+
+
 const pk = () => Keypair.generate().publicKey.toBase58();
 const PAY_TO = pk();
 const USDC = { symbol: 'USDC' as const, mint: pk(), decimals: 6, tokenProgram: SPL_TOKEN };
@@ -35,8 +40,8 @@ function fac(feePayer: string, ev: Ev, o: { down?: boolean; valid?: boolean; inv
       calls.verify++; ev.push('verify');
       return (o.valid === false ? { isValid: false, invalidReason: o.invalidReason ?? 'invalid_exact_svm_payload_transaction' } : { isValid: true, payer: 'P' }) as never;
     },
-    async settle(): Promise<SettleResponse> {
-      calls.settle++; ev.push('settle');
+    async settle(payload: unknown): Promise<SettleResponse> {
+      calls.settle++; ev.push('settle'); lastBuyerSigs = buyerSigsOf(payload);
       if (o.settle === 'throw') throw new Error('settle timeout');
       if (o.settle === 'reject4xx') throw Object.assign(new Error('transaction_confirmation_timeout'), { name: 'SettleError', statusCode: 400, errorReason: 'transaction_confirmation_timeout' });
       if (o.settle === 'fail') return { success: false, errorReason: 'transaction_failed', transaction: '', network: SOLANA_DEVNET as SettleResponse['network'] };
@@ -58,7 +63,7 @@ async function setup(o: { facs?: ReturnType<typeof fac>[]; tx?: ChainTx | null; 
   const chain = o.chain ?? [];
   const atas = new Set([await ataOf(PAY_TO, USDC.mint, SPL_TOKEN), await ataOf(PAY_TO, PREQ.mint, TOKEN_2022)]);
   const reader: ChainReader = {
-    async loadTx(sig) { return chain.find((t) => t.signature === sig) ?? (o.tx === undefined ? (sig === 'SETTLED_TX' ? settled(20_000n) : null) : o.tx); },
+    async loadTx(sig) { return chain.find((t) => t.signature === sig) ?? (o.tx === undefined ? (sig === 'SETTLED_TX' ? settled(20_000n, ['SETTLED_TX', ...lastBuyerSigs]) : null) : o.tx); },
     async recentSignatures() { return chain.map((t) => t.signature); },
     async accounts(addrs) { return { slot: 1, accounts: addrs.map((a) => (atas.has(a) ? { owner: a === [...atas][0] ? SPL_TOKEN : TOKEN_2022, data: new Uint8Array(0) } : null)) }; },
   };

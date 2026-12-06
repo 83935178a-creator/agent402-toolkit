@@ -18,7 +18,7 @@ import { type BondJob, type BondJobStore, bondJobService, createBondSeller } fro
 import { bondJobServiceV2, createBondSellerV2 } from '@agent402-dev/pay-server/bond-v2';
 import { BOND_V2_DEPLOYED } from '@agent402-dev/bond-client/v2';
 import nacl from 'tweetnacl';
-import { receiptSignerFromBytes, rpcChain, type DailyRate, type LedgerEntry, type PriceSample, type ReceiptSigner } from '@agent402-dev/pay-server';
+import { ledgerClaim, receiptSignerFromBytes, rpcChain, type DailyRate, type LedgerEntry, type PriceSample, type ReceiptSigner } from '@agent402-dev/pay-server';
 import { paidRouteHandler, storageLedger } from '@agent402-dev/pay-server/route';
 import { baseOption, type BaseEnv } from './base.js';
 import { OPENAPI_PATH, openApiX402, WELL_KNOWN_X402_PATH, wellKnownX402 } from './well-known.js';
@@ -94,6 +94,12 @@ export class JobStoreDO extends DurableObject<Env> {
   async unlockJob(deal: string) { await this.ctx.storage.delete(`lock:${deal}`); }
   /** x402 payment ledger, so a payment cannot be used twice */
   async ledgerGet(key: string) { return (await this.ctx.storage.get<LedgerEntry>(key)) ?? undefined; }
+  /** Atomic payment claim: read, decide and write in one Durable Object call (no other request runs in between) */
+  async ledgerClaimAtomic(key: string, nowMs: number) {
+    const r = ledgerClaim(await this.ctx.storage.get<LedgerEntry>(key), nowMs);
+    await this.ctx.storage.put(key, r.next);
+    return r.result;
+  }
   async ledgerPut(key: string, e: LedgerEntry) { await this.ctx.storage.put(key, e); }
   async ledgerDelete(key: string) { await this.ctx.storage.delete(key); }
   /** PREQ rate (only with X402_PREQ = "on"): hourly samples and daily rates; old ones are dropped */
@@ -219,6 +225,7 @@ function paidRoute(env: Env) {
         get: (k) => doStub(env).ledgerGet(k) as Promise<LedgerEntry | undefined>,
         put: (k, e) => doStub(env).ledgerPut(k, e),
         delete: (k) => doStub(env).ledgerDelete(k),
+        claim: (k, now) => doStub(env).ledgerClaimAtomic(k, now),
       }),
       ...(base ? { base } : {}),
       ...(Object.keys(gate).length ? { gate } : {}),

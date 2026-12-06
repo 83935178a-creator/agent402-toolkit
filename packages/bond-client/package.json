@@ -1,6 +1,6 @@
 {
   "name": "@agent402-dev/bond-client",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "private": true,
   "exports": {
     ".": "./src/index.ts",

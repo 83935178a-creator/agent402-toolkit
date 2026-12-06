@@ -55,7 +55,7 @@ try {
   const out = await buy({
     conn, buyer, sellerUrl: `http://127.0.0.1:${PORT}`,
     input: 'Agents can lock a bond before doing paid work.',
-    limits: { maxPrice: 25n * U, maxDeposit: 10n * U, minBondBps: 500n, maxDeliverSeconds: 3_600n },
+    limits: { maxPrice: 25n * U, maxDeposit: 10n * U, minBondBps: 500n, maxDeliverSeconds: 3_600n, mint: USDC.toBase58(), tokenProgram: TOKEN_PROGRAM_ID.toBase58() },
     accept: (r) => typeof (r as { words?: unknown }).words === 'number',
   });
   console.log(`\n${out.status}: ${JSON.stringify(out.result)}`);

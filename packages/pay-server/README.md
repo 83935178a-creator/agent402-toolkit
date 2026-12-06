@@ -11,7 +11,7 @@ Not related to `agent402.tools`, `@agents402` or other similarly named sites, ac
 - Builds x402 v2 `exact` payment requirements per request with the official `@x402/core` `x402ResourceServer` (USDC, plus PREQ when it can be offered).
 - Order of work: **verify → your handler → settle**. If your handler fails, times out (default 40 s), or returns a status ≥ 400, the payment is **not settled**.
 - If a settlement fails or its result is unknown, it checks the chain for the buyer's transaction before answering. It treats the payment as not taken only after the transaction can no longer land (about 150 s).
-- Keeps a ledger so a payment cannot be used twice.
+- Keeps a ledger so a payment cannot be used twice (the default ledger is in memory and protects one process; use `storageLedger` with shared storage, ideally with its atomic `claim`, when you run more than one).
 - Rechecks the settlement transaction on chain (amount received by your address).
 - Sends your handler's response only once the payment counts as settled (the facilitator reported success, or the chain shows the buyer's transaction). The response carries `X-Payment-Confirmation: confirmed` when your RPC shows the transaction, or `pending` when the facilitator reported success but your RPC has not shown it yet (the response is still sent, because the buyer may have paid). Otherwise the buyer gets a 402 or a 503 `settlement_pending`, not your handler's response, and the work your handler did is not paid for.
 - Uses the next facilitator in your list when one is unreachable or fails for reasons on its own side (for example its fee payer lacks SOL).
@@ -21,7 +21,7 @@ Not related to `agent402.tools`, `@agents402` or other similarly named sites, ac
 - It **does not operate a facilitator.** Verification and settlement are done by the external facilitators you configure.
 - It **does not hold funds.** Payments go from the buyer's wallet directly to your receiving address.
 - It **does not exchange** currencies. The PREQ rate is used only to compute the PREQ amount; there is no PREQ ↔ USDC conversion.
-- It **does not accept or send payments on anyone's behalf.** The x402 gate receives only your receiving address (public key). No API takes a private key: the optional Bond seller helper (below) asks for a signer function that you provide (a wallet, a KMS, or your own wrapper) and never reads or stores keys.
+- It **does not accept or send payments on anyone's behalf.** The x402 gate receives only your receiving address (public key). No API takes the private key of your receiving wallet: the optional Bond seller helper (below) asks for a signer function that you provide (a wallet, a KMS, or your own wrapper) and never reads or stores keys.
 
 ## PREQ option
 PREQ is offered only when all of these hold for the request:
@@ -31,7 +31,7 @@ PREQ is offered only when all of these hold for the request:
 
 When PREQ is not offered, the 402 response lists it under `notOffered` with the reason.
 
-**PREQ addresses.** `PREQ_MAINNET` (mint) and the pricing pool address are kept in one place, `src/preq.ts`. Until they are filled in, enabling PREQ (`config.preq` with `PREQ_MAINNET`, or `rates.record()`) stops with an error that names the missing value.
+**PREQ addresses.** `PREQ_MAINNET` (mint) and the pricing pool address are kept in one place, `src/preq.ts`. Both are filled in for mainnet; where one is missing (for example on devnet), enabling PREQ (`config.preq` with `PREQ_MAINNET`, or `rates.record()`) stops with an error that names the missing value.
 
 **Units.** As in every x402 requirement, `amount` is in the token's smallest unit. USDC and PREQ both have 6 decimals: 1 USDC = 1,000,000 smallest units, 1 PREQ = 1,000,000 smallest units. For example, a PREQ `amount` of `140000000000` is 140,000 PREQ. The PREQ amount is `priceUsd ÷ (PREQ rate in USD)`, rounded up to the smallest unit: the same USD price as USDC. (`discountPercent` exists as an optional setting and defaults to 0.)
 
@@ -77,7 +77,7 @@ export default {
 Rate stores: `memoryRateStore()` (default, tests), `fileRateStore(path)` from `@agent402-dev/pay-server/rates-file` (Node), or your own `RateStore` (for example a Cloudflare Durable Object; see the [Workers example](https://github.com/agent402-dev/agent402-toolkit/tree/main/packages/pay-server/examples/cloudflare-worker)). A Node example is in [`examples/node-server`](https://github.com/agent402-dev/agent402-toolkit/tree/main/packages/pay-server/examples/node-server).
 
 ## Check your own 402 without a wallet
-Quick check from the command line (pay-server 0.9.0 or later). It sends one request to your paid URL without any payment header and prints one line per finding: `fix` (a buyer's agent will stop here), `note`, or `ok`. Nothing is signed or paid and no key is read.
+Quick check from the command line (pay-server 0.9.0 or later). It sends one request to your paid URL without any payment header and prints one line per finding: `fix` (some or all buyers' agents may not pay as listed), `note`, or `ok`. Nothing is signed or paid and no key is read.
 
 ```sh
 npx -y @agent402-dev/pay-server check https://your-endpoint.example.com/paid
@@ -283,7 +283,7 @@ await seller.unmarked();                          // open deals you have not mar
   - when several processes share one store (several Worker isolates, several servers), give the store `lock`/`unlock` so a job runs once (the in-memory store and the Workers example have it);
   - if the buyer's token account is frozen or closed, settling falls back to claiming only your share;
   - delivery requests are signed for your origin and expire within 10 minutes; set `publicOrigin` if you run behind a proxy that changes the scheme or host;
-  - USDC prices above the program's 100 USDC beta cap, `deliverSeconds` under 60 and `prepareTtlSeconds` under 300 are refused at startup.
+  - USDC prices above 100 USDC (this SDK's v1 limit; the program's own caps apply to the locked amount, bond plus deposit, and the operator may change them within fixed bounds), `deliverSeconds` under 60 and `prepareTtlSeconds` under 300 are refused at startup.
 - Buyers can use `@agent402-dev/pay-mcp` (`bond_job_start`, or `bond_open` for a transaction you deliver another way), which rebuilds your `open` transaction for its own wallet and signs only if it matches.
 - Ready-to-deploy Cloudflare Workers seller (Durable Object job store, cron that delivers and marks): [`examples/bond-seller-worker`](https://github.com/agent402-dev/agent402-toolkit/tree/main/packages/pay-server/examples/bond-seller-worker).
 - Full example with a seller service and a buyer agent: [`packages/bond-client/examples/job`](https://github.com/agent402-dev/agent402-toolkit/tree/main/packages/bond-client/examples/job).

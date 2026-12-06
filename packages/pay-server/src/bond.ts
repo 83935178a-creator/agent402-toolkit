@@ -44,6 +44,29 @@ export interface BondJob {
   /** Anything you want to keep with the job (the request, an order id) */
   meta?: unknown;
 }
+/**
+ * Runs the deal-admission step (count deals in progress, then prepare and store a new one) one at a time, so concurrent
+ * /open requests cannot all pass one stale count. In one process a promise chain serializes it; with a store lock
+ * (for example a Durable Object) the lock key "admission" also serializes it across instances.
+ */
+export function admissionGate(store: BondJobStore) {
+  let chain: Promise<unknown> = Promise.resolve();
+  return async <T>(fn: () => Promise<T>): Promise<T> => {
+    const run = async (): Promise<T> => {
+      if (!store.lock) return fn();
+      const until = Date.now() + 20_000;
+      while (!(await store.lock('admission', 60_000))) {
+        if (Date.now() > until) throw Object.assign(new Error('busy, try again'), { status: 503 });
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      try { return await fn(); } finally { await store.unlock?.('admission'); }
+    };
+    const p = chain.then(run, run);
+    chain = p.catch(() => undefined);
+    return p;
+  };
+}
+
 export interface BondJobStore {
   get(deal: string): Promise<BondJob | undefined>;
   put(job: BondJob): Promise<void>;
@@ -395,6 +418,7 @@ export function bondJobService(o: BondJobHandlerOptions) {
     try { return JSON.parse(t || '{}') as Record<string, unknown>; } catch { throw Object.assign(new Error('invalid JSON'), { status: 400 }); }
   };
   const store = o.seller.store;
+  const admit = admissionGate(store);
 
   type JobMeta = {
     input?: string; result?: unknown; hasResult?: boolean; delivered?: boolean; failed?: boolean;
@@ -506,16 +530,19 @@ export function bondJobService(o: BondJobHandlerOptions) {
           const why = await o.validateInput(input);
           if (why) return json(400, { error: why.slice(0, 300) });
         }
-        const all = await store.list();
-        if (all.filter((j) => j.buyer === buyer && metaOf(j).unconfirmed).length >= maxUnconfirmed) {
-          return json(403, { error: 'this buyer has received work without confirming before; no new deals' });
-        }
-        const jobs = all.filter(active);
-        if (jobs.length >= total) return json(429, { error: 'too many deals in progress; try again later' });
-        if (jobs.filter((j) => j.buyer === buyer).length >= perBuyer) return json(429, { error: 'too many deals in progress for this buyer' });
-        const p = await o.seller.prepareOpen(buyer, { input });
-        const out: JobOpen = { deal: p.deal, nonce: p.nonce, terms: p.terms, transaction: p.transaction };
-        return json(200, out);
+        // Count and prepare one request at a time: concurrent requests must not all pass one stale count
+        return admit(async () => {
+          const all = await store.list();
+          if (all.filter((j) => j.buyer === buyer && metaOf(j).unconfirmed).length >= maxUnconfirmed) {
+            return json(403, { error: 'this buyer has received work without confirming before; no new deals' });
+          }
+          const jobs = all.filter(active);
+          if (jobs.length >= total) return json(429, { error: 'too many deals in progress; try again later' });
+          if (jobs.filter((j) => j.buyer === buyer).length >= perBuyer) return json(429, { error: 'too many deals in progress for this buyer' });
+          const p = await o.seller.prepareOpen(buyer, { input });
+          const out: JobOpen = { deal: p.deal, nonce: p.nonce, terms: p.terms, transaction: p.transaction };
+          return json(200, out);
+        });
       }
       if (req.method === 'POST' && route === '/deliver') {
         const b = await body(req);

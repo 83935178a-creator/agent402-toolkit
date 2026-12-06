@@ -15,6 +15,8 @@ export class RpcError extends Error {
 export interface LiteOptions {
   fetchImpl?: typeof fetch;
   retryDelaysMs?: number[];
+  /** Per-request timeout in milliseconds (default 60000) */
+  timeoutMs?: number;
   commitment?: 'confirmed' | 'finalized';
   /** Counts outgoing HTTP requests (to measure the Workers per-request outbound call limit) */
   counter?: { requests: number };
@@ -80,14 +82,16 @@ class Batcher {
       try {
         await this.pace(chunk.length);
         if (this.o.counter) this.o.counter.requests++;
-        res = await f(this.endpoint, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(single ? body[0] : body) });
+        // An RPC that never answers must not hold the report forever (timeouts are retried like network errors)
+        res = await f(this.endpoint, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(single ? body[0] : body), signal: AbortSignal.timeout(this.o.timeoutMs ?? 60_000) });
       } catch {
         lastErr = new RpcError(`${chunk[0].method}: network error`);
         continue;
       }
       if (res.status === 429) { lastErr = new RpcError(`${chunk[0].method}: rate limited`, 429); continue; }
       if (!res.ok) { lastErr = new RpcError(`${chunk[0].method}: HTTP ${res.status}`, res.status); break; }
-      const raw = (await res.json()) as unknown;
+      let raw: unknown;
+      try { raw = await res.json(); } catch { lastErr = new RpcError(`${chunk[0].method}: answer is not JSON`); continue; }
       const items = (Array.isArray(raw) ? raw : [raw]) as { id: number; result?: unknown; error?: { code: number; message: string } }[];
       // If part of a batch gets 429, put only that part back at the front of the queue
       const retry: Pending[] = [];

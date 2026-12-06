@@ -5,7 +5,7 @@ MCP server (stdio) that lets an AI agent **sell a job** backed by an [Agent402 B
 Part of the [Agent402 toolkit](https://github.com/agent402-dev/agent402-toolkit) (Solana).
 Not related to `agent402.tools`, `@agents402` or other similarly named sites, accounts or projects, including projects named "a402" on other chains.
 
-> Beta. Internal review only, not independently audited. The program has caps of 100 USDC per deal and 2,000 USDC across open deals. Not investment advice.
+> Beta. Internal review only, not independently audited. The program caps the locked amount (bond plus deposit) per deal and across open deals; the operator may change the caps within bounds written into the program. Not investment advice.
 
 ## How a sale works
 1. A buyer asks for the job: over HTTP with the [Bond Job Protocol](https://github.com/agent402-dev/agent402-toolkit/blob/main/docs/bond/JOB-PROTOCOL.md) (`BOND_SELL_PORT`), or by another channel, in which case your agent calls `sell_prepare` and passes the transaction on.
@@ -48,7 +48,7 @@ Step-by-step guide for agents that install servers themselves (for example Cline
 | `BOND_SELL_MAX_UNCONFIRMED_PER_BUYER` | Refuse buyers with this many deliveries they never confirmed | `2` |
 | `BOND_SELL_PORT` | Serve the Bond Job Protocol over HTTP on this port | off |
 | `BOND_SELL_HOST` | HTTP listen address | `127.0.0.1` |
-| `BOND_SELL_PUBLIC_ORIGIN` | The origin buyers use (e.g. `https://jobs.example.com`), when behind a proxy or tunnel | the listen address |
+| `BOND_SELL_PUBLIC_ORIGIN` | The origin buyers use (e.g. `https://jobs.example.com`), when behind a proxy or tunnel | the request's own origin (set it: delivery requests are then checked against your public origin, not one the client names) |
 | `BOND_SELLER_STORE` | Job store file (keep it: you must still mark delivery after a restart) | `~/.agent402/seller-jobs.json` |
 | `BOND_SELL_INTERVAL_SECONDS` | How often the background loop runs (at least 30) | `60` |
 | `BOND_SELL_PROTOCOL` | `2` = sell over [Bond v2](#bond-v2) and the Job Protocol v2; `1` = Bond v1 | `1` |
@@ -74,7 +74,7 @@ With `BOND_SELL_PROTOCOL=2` the server sells over [Bond v2](https://github.com/a
 Buyer agents find sellers with `bond_find_sellers` (pay-mcp), which reads the [seller directory](https://github.com/agent402-dev/agent402-toolkit/tree/main/directory). Serve your endpoint over HTTPS on a public host (set `BOND_SELL_PUBLIC_ORIGIN`), check that `GET {url}/quote` answers, then open a pull request that adds `{ "url": "https://…", "listedAt": "YYYY-MM-DD" }` to `directory/bond-sellers.json`. Listing is not an endorsement; buyers still have to allow your domain and address themselves.
 
 ## Deadlines and what protects your bond
-- If nothing is marked or confirmed by the delivery time + 1 day + late window, your bond and the buyer's deposit go to the buyer.
+- If nothing is marked or confirmed by the deadline, your bond and the buyer's deposit go to the buyer. The deadline is the delivery time + 1 day + late window (protocol 1) or the delivery time + grace (`BOND_SELL_PROTOCOL=2`).
 - The background loop runs while this server runs. If your agent has not handed in a result 30 minutes before that deadline, the loop declines the job on its own (neutral outcome), so the bond comes back. **This needs the server to be running**: if your MCP client is closed for long stretches, keep `BOND_SELL_DELIVER_SECONDS` short enough or run the seller as a service (see the [Workers template](https://github.com/agent402-dev/agent402-toolkit/tree/main/packages/pay-server/examples/bond-seller-worker)).
 - Use one server process per store file.
 

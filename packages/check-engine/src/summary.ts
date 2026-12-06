@@ -96,13 +96,16 @@ export async function checkSummary(
   const tokenMetaTlv = decoded.tlv.find((e) => e.type === 19);
   if (tokenMetaTlv) {
     const tm = decodeTokenMetadata(tokenMetaTlv.data);
+    // Token-2022 strings have no length limit on chain: cut for the report (the issuer writes them; agents read them)
+    const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
+    if (tm.name.length > 200 || tm.symbol.length > 40 || tm.uri.length > 400) notes.push('Token-2022 metadata name, symbol or uri is longer than shown; cut in this report');
     sources.push({
       standard: 'token-2022',
       account: mint,
       updateAuthority: tm.updateAuthority,
-      name: tm.name,
-      symbol: tm.symbol,
-      uri: tm.uri,
+      name: cut(tm.name, 200),
+      symbol: cut(tm.symbol, 40),
+      uri: cut(tm.uri, 400),
     });
   }
 
@@ -134,9 +137,13 @@ export async function checkSummary(
     const extra = await fetch([ptrAddr]);
     slot = Math.max(slot, extra.slot);
     const acc = extra.accounts[0];
+    let pushed = false;
     if (acc && acc.owner === METAPLEX_METADATA_PROGRAM.toBase58()) {
-      pushMetaplex(ptrAddr, acc, 'metadata-pointer-target');
-    } else {
+      // The pointer is set by the issuer: metadata of another mint, or bytes that do not decode, make only this source unverifiable
+      try { pushMetaplex(ptrAddr, acc, 'metadata-pointer-target'); pushed = true; }
+      catch (e) { notes.push(`The metadata pointer target ${ptrAddr} is Metaplex metadata that does not belong to this mint or does not decode (${(e as Error).message.slice(0, 120)})`); }
+    }
+    if (!pushed) {
       unverifiable = true;
       evidence.push({ account: ptrAddr, role: 'metadata-pointer-target', owner: acc?.owner ?? null });
       sources.push({ standard: 'unknown', account: ptrAddr, updateAuthority: null });

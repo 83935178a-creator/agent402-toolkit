@@ -10,7 +10,7 @@ Not related to `agent402.tools`, `@agents402` or other similarly named sites, ac
 **Tokens.** pay-mcp does not require, sell or promote any token. It pays in USDC by default and needs no token to work. Other assets are off unless you list them yourself; the two optional SPL tokens it knows (PREQ, and the deprecated A402, both published by the Agent402 maintainers) are described only in [Optional token assets](#optional-token-assets) at the end. Sellers run by the Agent402 maintainers are treated like any other seller: refused until you allow their domain and address.
 
 ## Rules checked before signing
-Nothing is signed unless every rule passes. **With no configuration, every payment is refused.**
+No payment is signed unless every rule passes (settling a Bond deal, which moves only funds already locked, and signing a result request are not payments). **With no configuration, every payment is refused.**
 
 | Rule | Variable | Default |
 |---|---|---|
@@ -21,11 +21,11 @@ Nothing is signed unless every rule passes. **With no configuration, every payme
 | Max USDC per UTC day (USD) | `X402_MAX_USD_PER_DAY` | `1` |
 | Max payments per UTC day | `X402_MAX_PAYMENTS_PER_DAY` | `20` |
 | Max USDC per recipient per UTC day (USD) | `X402_MAX_USD_PER_RECIPIENT_PER_DAY` | off (only the overall daily cap) |
-| Ask a human at or above this USDC amount (USD) | `X402_CONFIRM_ABOVE_USD` | off |
+| Ask a human at or above this USDC amount (USD); a value that is not a number stops the server | `X402_CONFIRM_ABOVE_USD` | off |
 | Show the on-chain check of a 402 `extensions.bond` claim in `x402_quote`, and ask a human before paying at or above a threshold, because a bond balance is not locked for you until a Bond v2 deal opens | `X402_BOND_PREFER` (`on`) | off |
 | With `X402_BOND_PREFER=on`: ask before paying at or above this USD amount, whether or not the bond check passes | `X402_UNBONDED_CONFIRM_ABOVE_USD` | `0.05` |
 | Check a signed attestation about the receiver, attached by the caller, offline against signers you list (base58 Ed25519 keys); adds an `attestation` input to `x402_fetch` and `x402_quote` | `X402_ATTESTATION_SIGNERS` | off |
-| With `X402_ATTESTATION_SIGNERS` set: refuse a payment that has no valid attestation | `X402_ATTESTATION_REQUIRED` (`on`) | off |
+| With `X402_ATTESTATION_SIGNERS` set: refuse a payment that has no valid attestation (a signer entry that is not a base58 key stops the server) | `X402_ATTESTATION_REQUIRED` (`on`) | off |
 | After this many refused payment attempts in a row, refuse every `x402_fetch` call (nothing is fetched or signed) until pay-mcp restarts; a paid or free request resets the count, quotes do not count | `X402_PAUSE_AFTER_REFUSALS` (1–1000) | off |
 | When the seller's 402 declares the x402 `payment-identifier` extension, send a new payment id with a Solana payment (the seller can answer a repeat of the same paid request without charging again); shown as `payment.paymentId` and kept in the payment history. Base payments and sellers without the extension are unchanged | `X402_PAYMENT_ID` (`on`) | off |
 | When the seller's 402 declares `extensions.bazaar`, copy it unchanged into the payment (as the official x402 client does), so the facilitator that settles it can list the seller in its discovery catalog. Metadata only: amount, recipient and every rule are the same; a declaration over 4,000 bytes is left out | `X402_DISCOVERY_ECHO` (`on`) | off |
@@ -157,7 +157,7 @@ For larger payments you can pay only sellers that have locked funds on-chain for
 | Minimum SOL locked as wrapped SOL (smallest units, lamports; 1 SOL = 1,000,000,000) | `X402_MIN_LOCK_SOL_ATOMIC` | not set |
 
 - Assets are treated the same way: the seller passes if any asset you set meets its minimum. Turning the requirement on without any minimum stops the server at start.
-- Before signing, pay-mcp reads `https://<seller host>/.well-known/agent402.json` (made with `signRegistration` from `@agent402-dev/pay-server`), checks the signatures, then reads each listed Jupiter Lock escrow on-chain (read-only, through `X402_RPC_URL` or the public RPC).
+- Before signing, pay-mcp reads `https://<seller host>/.well-known/agent402.json` (made with `signRegistration` from `@agent402-dev/pay-server`), checks the signatures, then reads each listed Jupiter Lock escrow or Streamflow contract on-chain (read-only, through `X402_RPC_URL` or the public RPC).
 - A lock counts only if nobody can cancel it or change its recipient, it was not cancelled, and its recipient key signed the seller's registration.
 - Results show the facts: each lock, how much is locked now and at the deadline, and why a lock did not count.
 
@@ -212,7 +212,7 @@ Node 20+. Without `X402_ALLOWED_DOMAINS` and `X402_TRUSTED_PAY_TO` every payment
 | Tool | What it does |
 |---|---|
 | `x402_fetch` | Fetch a URL; pay only if the rules pass |
-| `x402_quote` | Show payment requirements and which rules pass; never signs; returns `quoteId`, and `discovery` (shape of the seller discovery metadata, never its text, including `inputMethod`: the request method its input example declares, and `signInWithX`: the 402 also asks for a wallet sign-in, which pay-mcp never does — a $0 option there stays refused; pay-mcp 0.15.2 or later; and `paymentIdentifier`: `optional`/`required` when the 402 declares the x402 payment-identifier extension, shown only — pay-mcp does not send a payment id; next pay-mcp release) |
+| `x402_quote` | Show payment requirements and which rules pass; never signs; returns `quoteId`, and `discovery` (shape of the seller discovery metadata, never its text, including `inputMethod`: the request method its input example declares, and `signInWithX`: the 402 also asks for a wallet sign-in, which pay-mcp never does — a $0 option there stays refused; pay-mcp 0.15.2 or later; and `paymentIdentifier`: `optional`/`required` when the 402 declares the x402 payment-identifier extension, shown; pay-mcp sends a payment id on Solana only with `X402_PAYMENT_ID=on`) |
 | `wallet_status` | Address, balances, today's usage (count, USDC and any enabled token), limits, allowlists |
 | `payment_history` | Local log: time, URL, asset, amount, recipient, result, settlement transaction id (JSON, or CSV with `format: "csv"`) |
 | `spending_report` | Read only. Totals for a date range (UTC, default this month): per asset, by recipient, host and day; results; verified seller receipts; what is left of today's limits |
@@ -249,7 +249,7 @@ The server also publishes one skill through the [Skills extension](https://model
 | `X402_BOND_MAX_USD` | Max price per deal (USD). Unset = refuse all |
 | `X402_BOND_MIN_SELLER_BOND_BPS` | Minimum seller bond as a share of the price, in basis points (default 500 = 5%) |
 | `X402_BOND_MAX_DAYS` | Max days from now to the delivery deadline (default 30) |
-| `X402_BOND_CONFIRM_ABOVE_USD` | Ask a human when the amount at stake is at or above this: the deposit for `bond_open`, the whole price for `bond_confirm_and_pay` (default 0 = always ask; without elicitation support the tool refuses) |
+| `X402_BOND_CONFIRM_ABOVE_USD` | Ask a human when the amount at stake is at or above this: the whole price for `bond_open`, `bond_v2_start` and `bond_confirm_and_pay`, and the full price for `bond_v2_accept` (default 0 = always ask; without elicitation support the tool refuses) |
 | `X402_BOND_DIRECTORY_URL` | Seller directory read by `bond_find_sellers` (https). Default: the toolkit's list. `off` turns the tool off |
 
 - `bond_open` takes the seller's partially signed `open` transaction (base64, legacy). It rebuilds the instruction for your wallet from the transaction's own terms and signs only if it matches byte for byte: one instruction, the seller as fee payer with a valid signature, your wallet as the only other signer, USDC, your token account.
@@ -300,7 +300,7 @@ Payment limits for a token asset (both caps must be set before any payment in th
 
 - **PREQ units.** The PREQ variables take the smallest unit (PREQ has 6 decimals). Example: `X402_MAX_PREQ_ATOMIC=200000000000` is 200,000 PREQ per payment. `wallet_status` and `payment_history` also show PREQ amounts in smallest units (`…Atomic` fields).
 - USD limits apply to USDC only. PREQ has its own two limits, and **both must be set** before any PREQ payment is made.
-- **PREQ mint.** Until the PREQ mainnet mint is filled into this package, listing `PREQ` in `X402_ALLOWED_ASSETS` stops the server at start with an error (you can set `X402_PREQ_MINT` yourself).
+- **PREQ mint.** The PREQ mainnet mint is built into this package. On devnet there is none: listing `PREQ` in `X402_ALLOWED_ASSETS` there stops the server at start with an error unless you set `X402_PREQ_MINT`.
 - **A402 (v1) is deprecated.** It is never allowed by default. If you list `A402` in `X402_ALLOWED_ASSETS` (with its own `X402_MAX_A402_ATOMIC` and `X402_MAX_A402_PER_DAY_ATOMIC`, in A402 smallest units; 1 A402 = 1,000,000), the server prints "A402 (v1) is deprecated and no longer supported; use PREQ." at start, and `wallet_status`, `x402_quote` and `x402_fetch` results carry the same warning.
 
 Bond deals in PREQ:
@@ -320,7 +320,7 @@ Writes the local payment log as CSV, oldest first, without overwriting an existi
 
 ## Data
 - No telemetry and no analytics.
-- pay-mcp contacts only the URLs your agent asks it to fetch (allowed domains only) and the Solana RPC (`X402_RPC_URL`, or the public RPC) to build payment transactions and read balances. The RPC provider can see your wallet address.
+- For payments, pay-mcp contacts only the URLs your agent asks it to fetch (allowed domains only) and the Solana RPC (`X402_RPC_URL`, or the public RPC) to build payment transactions and read balances. The RPC provider can see your wallet address. `bond_find_sellers` (read only) also reads the seller directory and the `/quote` and `/` pages of the sellers it lists, which need not be in your allowed domains.
 - The payment log and the key file stay on your machine. Payment servers and facilitators receive only the partially signed payment transaction.
 
 ## Use a small, dedicated wallet
