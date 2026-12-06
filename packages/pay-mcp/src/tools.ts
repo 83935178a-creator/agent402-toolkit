@@ -125,7 +125,7 @@ export function formElicitationSupported(cap: unknown): boolean {
 }
 
 export function createPayServer(d: PayServerDeps): McpServer {
-  const server = new McpServer({ name: 'a402-pay', version: '0.19.0' }, d.mcpTasks ? taskServerOptions() : undefined);
+  const server = new McpServer({ name: 'a402-pay', version: '0.20.0' }, d.mcpTasks ? taskServerOptions() : undefined);
   const confirm = async (message: string): Promise<ConfirmAnswer> => {
     if (!formElicitationSupported(server.server.getClientCapabilities()?.elicitation)) return 'unsupported';
     try {
@@ -357,7 +357,7 @@ export function createPayServer(d: PayServerDeps): McpServer {
     const v2Deps = (): BondV2Deps | null => { const b = bondDeps(); return b ? { ...b, v2Program, v2: d.bondV2Policy ?? { arbiters: [], allowShare: false } } as unknown as BondV2Deps : null; };
     server.tool(
       'bond_v2_quote',
-      'Agent402 Bond v2 (Job Protocol v2). Read a seller\'s job quote (GET {url}/quote) and check it against this wallet\'s bond rules, including the dispute option: a non-refundable share of your deposit is refused unless X402_BOND_V2_ALLOW_SHARE=1, and a named arbiter must be in X402_BOND_V2_ARBITERS. Never signs. Returns result "ok" with the terms (review window, outcome if not accepted, arbiter), or "refused" (an error) with the reasons. Call it before bond_v2_start; for v1 sellers use bond_job_quote.',
+      'Agent402 Bond v2 (Job Protocol v2). Read a seller\'s job quote (GET {url}/quote) and check it against this wallet\'s bond rules, including the dispute option: a non-refundable share of your deposit is refused unless X402_BOND_V2_ALLOW_SHARE=1 (and then refused above X402_BOND_V2_MAX_SHARE_PERCENT, default 20, or with a review window under X402_BOND_V2_MIN_SHARE_REVIEW_HOURS, default 24), and a named arbiter must be in X402_BOND_V2_ARBITERS. Never signs. Returns result "ok" with the terms (review window, outcome if not accepted, arbiter), or "refused" (an error) with the reasons. Call it before bond_v2_start; for v1 sellers use bond_job_quote.',
       { url: JOB_URL },
       async ({ url }) => { const b = v2Deps(); if (!b) return noBond(); const r = await bondV2Quote(b, url); return out(r, r.result !== 'ok'); },
     );

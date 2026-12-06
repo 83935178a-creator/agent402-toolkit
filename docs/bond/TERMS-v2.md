@@ -20,10 +20,10 @@ Deadlines: deliver by `deliver_by`; the seller may still mark until `deliver_by 
 ## 3. Dispute options you choose at opening
 
 - **Neutral (default).** If the buyer does not accept a delivered job, each side gets its own money back.
-- **Non-refundable share.** A stated share of the deposit goes to the seller if the buyer does not accept a delivered job.
+- **Non-refundable share.** A stated share of the deposit goes to the seller if the seller marks delivery in time and the buyer does not accept. The program cannot tell whether what was marked is useful: a seller that marks anything in time gets this share.
 - **Arbiter.** A key both parties named may split the locked funds between the two recorded payout accounts within a fixed window after the review window. It can never pay itself or anyone else. If it does not act, the rule above applies.
 
-The buyer tools refuse a non-refundable share and an arbiter unless the buyer enables them.
+The buyer tools refuse a non-refundable share and an arbiter unless the buyer enables them. With a share enabled they still refuse a share above 20% of the deposit or a review window shorter than 24 hours, unless the buyer changes these limits.
 
 ## 4. Outcomes
 
@@ -43,7 +43,7 @@ Rounding remainders go to the buyer.
 
 ## 5. What the bond does and does not protect
 
-The bond protects the buyer only when the seller does not mark delivery in time. A seller who marks a result that is not useful keeps its bond unless an arbiter decides otherwise. A buyer who keeps delivered work without accepting loses at most the non-refundable share. The hashes prove what was committed, not that it is good.
+The bond protects the buyer only when the seller does not mark delivery in time. A seller who marks a result that is not useful keeps its bond unless an arbiter decides otherwise. A seller that is online can always keep its bond: by marking delivery in time, whatever it marks, or by releasing the deal before the mark deadline (each side then gets its own money back). A buyer who keeps delivered work without accepting loses at most the non-refundable share. The hashes prove what was committed, not that it is good.
 
 ## 6. What the program does not do
 
@@ -55,7 +55,7 @@ Each party's payout account is fixed at opening; only that party can change it. 
 
 ## 8. Funds sent directly to a vault
 
-Do not do this. Extra tokens go to the buyer.
+Do not do this. Extra tokens go to the buyer. SOL sent to a wSOL vault without being wrapped is not counted as tokens; it goes to the rent payer (the seller) when the vault closes.
 
 ## 9. Limits
 

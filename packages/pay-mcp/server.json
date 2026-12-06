@@ -7,12 +7,12 @@
     "source": "github",
     "subfolder": "packages/pay-mcp"
   },
-  "version": "0.19.0",
+  "version": "0.20.0",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@agent402-dev/pay-mcp",
-      "version": "0.19.0",
+      "version": "0.20.0",
       "transport": {
         "type": "stdio"
       },
@@ -209,6 +209,20 @@
         {
           "name": "X402_BOND_V2_ALLOW_SHARE",
           "description": "Agent402 Bond v2: 1 = accept deals where a stated share of your deposit goes to the seller if you do not accept. Default: refused.",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false
+        },
+        {
+          "name": "X402_BOND_V2_MAX_SHARE_PERCENT",
+          "description": "Agent402 Bond v2: highest non-refundable share of your deposit accepted when X402_BOND_V2_ALLOW_SHARE=1, in percent. Default: 20.",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false
+        },
+        {
+          "name": "X402_BOND_V2_MIN_SHARE_REVIEW_HOURS",
+          "description": "Agent402 Bond v2: shortest review window accepted when part of your deposit is non-refundable, in hours. Default: 24.",
           "isRequired": false,
           "format": "string",
           "isSecret": false

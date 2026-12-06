@@ -229,7 +229,7 @@ Node 20+. Without `X402_ALLOWED_DOMAINS` and `X402_TRUSTED_PAY_TO` every payment
 | `bond_v2_accept` | Bond v2: verify the delivery again, then accept and pay the balance in one step (human confirmation) |
 | `bond_v2_job_status` | Bond v2 read as an 8183-style job (compatible mapping, not the standard): Funded, Submitted, Completed, Rejected or Expired, your role and the deadlines. Read-only |
 | `bond_v2_reject` | Bond v2: record that you will not accept, with a reason code (default `other`). Signs nothing; after the review window `bond_v2_settle` returns your deposit |
-| `bond_v2_settle` | Bond v2: settle once the outcome is fixed and claim both shares to the recorded payout accounts (network fee only) |
+| `bond_v2_settle` | Bond v2: settle once the outcome is fixed and claim both shares to the recorded payout accounts (network fee only). Your share goes in one transaction and the seller's in a second, so a seller claim that fails (for example a closed payout account) does not hold up yours |
 
 Proof bundle (command line only, read only): `npx -y @agent402-dev/pay-mcp verify-proof --bundle proof.json [--rules-from-env]` checks a payment proof bundle from `@agent402-dev/pay-mcp/proof-bundle` (hash of the spending rules, 402 pre-check, payment, seller receipt; the payment on chain through the receipt). It signs nothing.
 
@@ -271,6 +271,8 @@ The server also publishes one skill through the [Skills extension](https://model
 | Variable | Meaning |
 |---|---|
 | `X402_BOND_V2_ALLOW_SHARE` | `1` = accept deals where a stated share of your deposit goes to the seller if you do not accept a delivered job. Default: refuse |
+| `X402_BOND_V2_MAX_SHARE_PERCENT` | Highest such share accepted, in percent. The program pays it whenever the seller marks delivery in time, whatever it marked, so keep it low. Default: 20 |
+| `X402_BOND_V2_MIN_SHARE_REVIEW_HOURS` | Shortest review window accepted when part of the deposit is non-refundable. Default: 24 |
 | `X402_BOND_V2_ARBITERS` | Comma-separated arbiter addresses you accept. An arbiter can split the locked funds between the two recorded payout accounts within a fixed window. Default: refuse deals with an arbiter |
 
 - `bond_v2_result` and `bond_v2_accept` refuse a result whose hash does not match the one on chain or that the seller did not sign. A matching hash proves what was committed, not that it is good: accept only work you checked.

@@ -22,12 +22,27 @@ export interface BondV2Policy {
   arbiters: string[];
   /** Accept deals with a non-refundable share (sellerShareBps > 0). Default false */
   allowShare: boolean;
+  /** Highest non-refundable share accepted, in basis points (only when allowShare). Default 2000 (20%) */
+  maxShareBps?: number;
+  /** Shortest review window accepted when the deal has a non-refundable share, in seconds. Default 86400 (24 h) */
+  minShareReviewSeconds?: number;
 }
-export interface BondV2Env { X402_BOND_V2_ARBITERS?: string; X402_BOND_V2_ALLOW_SHARE?: string; X402_BOND_V2_PROGRAM?: string }
+export const DEFAULT_MAX_SHARE_BPS = 2000;
+export const DEFAULT_MIN_SHARE_REVIEW_SECONDS = 86_400;
+export interface BondV2Env {
+  X402_BOND_V2_ARBITERS?: string; X402_BOND_V2_ALLOW_SHARE?: string; X402_BOND_V2_PROGRAM?: string;
+  X402_BOND_V2_MAX_SHARE_PERCENT?: string; X402_BOND_V2_MIN_SHARE_REVIEW_HOURS?: string;
+}
+const num = (v: string | undefined, def: number, min: number, max: number) => {
+  const n = Number(v);
+  return v !== undefined && v.trim() !== '' && Number.isFinite(n) && n >= min && n <= max ? n : def;
+};
 export function bondV2PolicyFromEnv(env: BondV2Env): BondV2Policy {
   return {
     arbiters: (env.X402_BOND_V2_ARBITERS ?? '').split(',').map((x) => x.trim()).filter(Boolean),
     allowShare: env.X402_BOND_V2_ALLOW_SHARE === '1' || env.X402_BOND_V2_ALLOW_SHARE === 'true',
+    maxShareBps: Math.round(num(env.X402_BOND_V2_MAX_SHARE_PERCENT, DEFAULT_MAX_SHARE_BPS / 100, 0, 100) * 100),
+    minShareReviewSeconds: Math.round(num(env.X402_BOND_V2_MIN_SHARE_REVIEW_HOURS, DEFAULT_MIN_SHARE_REVIEW_SECONDS / 3600, 1, 24 * 7) * 3600),
   };
 }
 /** The v2 program in use: the code constant, or (local fork only) the env override. */
@@ -47,6 +62,7 @@ async function getJson(d: BondV2Deps, url: string, init?: RequestInit, ms = 30_0
   try { return { status: r.status, body: JSON.parse(text) }; } catch { return { status: r.status, body: { error: 'response is not JSON' } }; }
 }
 const refused = (reasons: string[]) => ({ result: 'refused' as const, reasons });
+const hours = (s: string | bigint) => `${Number(s) / 3600} h`;
 
 /** Wallet rules for a v2 quote (no signing). */
 export function evaluateV2(d: BondV2Deps, q: JobQuoteV2): string[] {
@@ -63,6 +79,14 @@ export function evaluateV2(d: BondV2Deps, q: JobQuoteV2): string[] {
   if (dep > price) out.push('deposit is larger than the price');
   if (Number(q.deliverSeconds) > d.bond.maxDays * 86_400) out.push(`delivery is more than ${d.bond.maxDays} days away (X402_BOND_MAX_DAYS)`);
   if (q.sellerShareBps > 0 && !d.v2.allowShare) out.push(`the seller keeps ${q.sellerShareBps / 100}% of your deposit if you do not accept; refused unless X402_BOND_V2_ALLOW_SHARE=1`);
+  if (q.sellerShareBps > 0 && d.v2.allowShare) {
+    // The program pays this share whenever the seller marks delivery in time, whatever it marks (the hash proves content,
+    // not quality), so the wallet caps it and requires time to review before it falls due.
+    const maxBps = d.v2.maxShareBps ?? DEFAULT_MAX_SHARE_BPS;
+    const minReview = d.v2.minShareReviewSeconds ?? DEFAULT_MIN_SHARE_REVIEW_SECONDS;
+    if (q.sellerShareBps > maxBps) out.push(`non-refundable share ${q.sellerShareBps / 100}% is above ${maxBps / 100}% (X402_BOND_V2_MAX_SHARE_PERCENT)`);
+    if (Number(q.reviewWindow) < minReview) out.push(`review window ${hours(q.reviewWindow)} is shorter than ${minReview / 3600} h, required when part of the deposit is non-refundable (X402_BOND_V2_MIN_SHARE_REVIEW_HOURS)`);
+  }
   if (q.arbiter && !d.v2.arbiters.includes(q.arbiter)) out.push(`arbiter ${q.arbiter} is not in X402_BOND_V2_ARBITERS`);
   out.push(...balanceFitsDaily(d.policy, a, price - (dep > price ? price : dep)));
   return out;
@@ -78,7 +102,6 @@ async function fetchQuote(d: BondV2Deps, url: string): Promise<{ quote: JobQuote
 }
 
 const show = (a: BondAsset, v: bigint) => fmt(a, v);
-const hours = (s: string | bigint) => `${Number(s) / 3600} h`;
 
 /** bond_v2_quote: the seller's v2 terms and whether they pass this wallet's rules. Never signs. */
 export async function bondV2Quote(d: BondV2Deps, url: string) {
@@ -161,7 +184,9 @@ export async function bondV2Start(d: BondV2Deps, url: string, input: string) {
   if (reasons.length) { record(d, 'v2-open', deal, { amount: t.buyerDeposit.toString(), payTo: quote.seller, reasons }, a.mint); return { ...refused(reasons), deal }; }
 
   const ifNot = t.sellerShareBps > 0 ? `If you do not accept, the seller keeps ${t.sellerShareBps / 100}% of your deposit.` : 'If you do not accept, each side gets its own money back.';
-  const summary = `Open an Agent402 Bond v2 deal with seller ${quote.seller}: price ${show(a, t.price)}, your deposit ${show(a, t.buyerDeposit)} now, balance ${show(a, t.price - t.buyerDeposit)} only when you accept the work. Seller bond ${show(a, t.sellerBond)}. Delivery by ${new Date(Number(deliverBy) * 1000).toISOString()}. ${ifNot}${t.arbiter ? ` Arbiter: ${t.arbiter}.` : ''}`;
+  // Everything that decides who gets what, as the seller quoted it now (the quote is fetched again here, so a change since
+  // bond_v2_quote shows up in this text before anything is signed).
+  const summary = `Open an Agent402 Bond v2 deal with seller ${quote.seller}${quote.description ? ` for "${quote.description.slice(0, 200)}"` : ''}: price ${show(a, t.price)}, your deposit ${show(a, t.buyerDeposit)} now, balance ${show(a, t.price - t.buyerDeposit)} only when you accept the work. Seller bond ${show(a, t.sellerBond)}. Delivery by ${new Date(Number(deliverBy) * 1000).toISOString()}, then ${hours(t.grace)} grace; after delivery you have ${hours(t.reviewWindow)} to review. ${ifNot}${t.arbiter ? ` Arbiter: ${t.arbiter}, who may split the locked funds within ${hours(t.arbiterWindow)} after the review window.` : ''} Seller payout account: ${quote.sellerPayout}.`;
   const h = await askHuman(d, a, t.price, summary);
   if (h) { record(d, 'v2-open', deal, { amount: t.buyerDeposit.toString(), payTo: quote.seller, result: h.result === 'declined_by_user' ? 'declined_by_user' : 'confirmation_required' }, a.mint); return { ...h, deal }; }
   const sig = await d.signer.signBytes(p.message);
@@ -282,16 +307,34 @@ export async function bondV2Settle(d: BondV2Deps, deal: string) {
     ixs.push(await settleIxV2(d.v2Program, deal, st.mint));
     toSeller = o.toSeller; toBuyer = o.toBuyer;
   }
-  // Buyer first: it never closes the deal while the seller is still owed; the seller claim then closes it.
+  // Buyer first, in its own transaction: settle + the buyer's claim never depend on the seller's payout account. The seller's
+  // claim (which closes the deal) goes in a second transaction, so a seller whose payout account is closed or frozen cannot
+  // make the buyer's claim fail.
   if (toBuyer > 0n) ixs.push(await claimIxV2(d.v2Program, deal, st.mint, a.tokenProgram, st.rentPayer, st.buyerPayout, true));
-  if (toSeller > 0n) ixs.push(await claimIxV2(d.v2Program, deal, st.mint, a.tokenProgram, st.rentPayer, st.sellerPayout, false));
-  if (!ixs.length) return { result: 'nothing_to_do' as const, deal };
-  const tx = await signAndSend(d, ixs);
+  const sellerIx = toSeller > 0n ? await claimIxV2(d.v2Program, deal, st.mint, a.tokenProgram, st.rentPayer, st.sellerPayout, false) : null;
+  if (!ixs.length && !sellerIx) return { result: 'nothing_to_do' as const, deal };
+  let id: string | null = null;
+  if (ixs.length) {
+    const tx = await signAndSend(d, ixs);
+    try {
+      id = await tx.send();
+      record(d, 'v2-settle', deal, { signed: true, result: 'paid', settlementTx: id, amount: '0' }, a.mint);
+    } catch (e) {
+      return { result: 'failed' as const, deal, transaction: tx.id, reasons: [(e as Error).message] };
+    }
+  }
+  if (!sellerIx) return { result: 'done' as const, deal, transaction: id, settledNow: st.state !== 'Settled' };
+  const tx2 = await signAndSend(d, [sellerIx]);
   try {
-    const id = await tx.send();
-    record(d, 'v2-settle', deal, { signed: true, result: 'paid', settlementTx: id, amount: '0' }, a.mint);
-    return { result: 'done' as const, deal, transaction: id, settledNow: st.state !== 'Settled' };
+    const id2 = await tx2.send();
+    record(d, 'v2-settle', deal, { signed: true, result: 'paid', settlementTx: id2, amount: '0' }, a.mint);
+    return { result: 'done' as const, deal, transaction: id ?? id2, sellerClaimTransaction: id2, settledNow: st.state !== 'Settled' };
   } catch (e) {
-    return { result: 'failed' as const, deal, transaction: tx.id, reasons: [(e as Error).message] };
+    if (id) {
+      // Your part is done; only the seller's own claim failed (for example its payout account is closed). The seller can
+      // claim later; nothing more is owed to this wallet.
+      return { result: 'done' as const, deal, transaction: id, settledNow: st.state !== 'Settled', sellerClaim: 'failed' as const, sellerClaimReasons: [(e as Error).message] };
+    }
+    return { result: 'failed' as const, deal, transaction: tx2.id, reasons: [(e as Error).message] };
   }
 }
