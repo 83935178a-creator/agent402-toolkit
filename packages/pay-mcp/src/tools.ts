@@ -174,7 +174,8 @@ export function createPayServer(d: PayServerDeps): McpServer {
     server.tool(
       'x402_trust',
       'Add a seller to the allowlists after the human approves it. Reads the URL\'s 402 without paying, shows the host, the recipient (payTo) and the price to the human (MCP elicitation) and, only on an explicit yes, adds the host to the allowed domains and the recipient to the trusted recipients, saved in a local file so it survives a restart. Never changes a limit and never pays. A client that cannot ask the human gets "refused" with the settings to add by hand. Undo with x402_untrust.',
-      { url: z.string().url().max(2048).describe('https URL of the paid API endpoint to trust. It does not need to be allowed yet: x402_trust reads its 402 with one GET (no payment, no redirects, public hosts only).') },
+      { url: z.string().url().max(2048).describe('https URL of the paid API endpoint to trust. It does not need to be allowed yet: x402_trust reads its 402 with one request (no payment, no headers or body, no redirects, public hosts only).'),
+        method: z.enum(['GET', 'POST']).optional().describe('GET (default), or POST for an endpoint that answers 402 only to POST (sent with no body).') },
       async (a) => { const r = await trustSeller({ ...d, confirm, trust: store }, a); return out(r, !['trusted', 'already_trusted'].includes(r.result)); },
     );
     server.tool(

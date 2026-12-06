@@ -19,6 +19,9 @@ export interface TrustStore {
   remove(domain: string): TrustEntry | null;
 }
 
+/** A host as URL.host writes it (lowercase, IPv6 in brackets, port if not 443). */
+const hostOk = (h: string) => { try { return h.length > 0 && new URL(`https://${h}/`).host === h.toLowerCase(); } catch { return false; } };
+
 export function fileTrustStore(path: string): TrustStore {
   const read = (): TrustEntry[] => {
     if (!existsSync(path)) return [];
@@ -26,7 +29,7 @@ export function fileTrustStore(path: string): TrustStore {
     try { j = JSON.parse(readFileSync(path, 'utf8')); } catch (e) { throw new Error(`${path}: cannot read the trusted-sellers file (${(e as Error).message}). Fix or delete it, or set X402_TRUST_FILE=off`); }
     if (!j || j.version !== 1 || !Array.isArray(j.entries)) throw new Error(`${path}: not a trusted-sellers file (version 1). Fix or delete it, or set X402_TRUST_FILE=off`);
     // Only well-formed entries: a host name and payment addresses (Solana base58 or 0x EVM)
-    return j.entries.filter((e) => e && typeof e.domain === 'string' && /^[a-z0-9.-]+(:\d+)?$/i.test(e.domain) && Array.isArray(e.payTo))
+    return j.entries.filter((e) => e && typeof e.domain === 'string' && hostOk(e.domain) && Array.isArray(e.payTo))
       .map((e) => ({ domain: e.domain.toLowerCase(), payTo: e.payTo.filter((x) => typeof x === 'string' && validPayTo(x)).map(normalizePayTo), at: String(e.at ?? '') }))
       .filter((e) => e.payTo.length > 0);
   };
@@ -95,30 +98,39 @@ export interface TrustDeps extends Omit<AgentDeps, 'confirm'> {
 type Opt = { asset: string | null; amount: string; payTo: string; network: string; ok: boolean; reasons: string[] };
 const fmt = (o: Opt) => (o.asset === 'USDC' || o.asset === null ? `${Number(o.amount) / 1e6} USDC` : `${o.amount} ${o.asset} smallest units`) + ` on ${o.network.startsWith('eip155') ? 'Base' : 'Solana'}`;
 
-export async function trustSeller(d: TrustDeps, spec: { url: string }) {
+export async function trustSeller(d: TrustDeps, spec: { url: string; method?: 'GET' | 'POST' }) {
   let u: URL;
   try { u = new URL(spec.url); } catch { return { result: 'refused' as const, reasons: ['invalid_url'] }; }
   if (u.protocol !== 'https:') return { result: 'refused' as const, reasons: ['insecure_url: only https sellers can be trusted'] };
   if (u.hostname.endsWith('.')) return { result: 'refused' as const, reasons: ['invalid_url: host name ends with a dot'] };
   const host = u.host.toLowerCase();
-  const quietUntil = declined.get(host) ?? 0;
   const now = (d.now?.() ?? new Date()).getTime();
+  for (const [h, until] of declined) if (until <= now) declined.delete(h);
+  while (declined.size >= 1_000) declined.delete(declined.keys().next().value as string);
+  const quietUntil = declined.get(host) ?? 0;
   if (quietUntil > now) return { result: 'refused' as const, reasons: [`recently_declined: you declined ${host} a few minutes ago; ask again later or add it by hand`] };
-  // Not a request tool: GET only, public hosts only, no redirects (the host shown is the host that answered)
+  // Not a request tool: one GET (or one POST with no body, for sellers that price only POST), no headers, public hosts only,
+  // no redirects (the host shown is the host that answered)
   const hp = await (d.hostCheck ?? publicHostProblem)(host);
   if (hp) return { result: 'refused' as const, reasons: [`${hp}: ${host}`] };
   const peek: PayPolicy = { ...d.policy, allowedDomains: [...d.policy.allowedDomains, host] };
   const agent = createAgent({ ...d, policy: peek, wallet: d.wallet, maxRedirects: 0, confirm: async () => 'decline' });
-  const q = await agent.quote({ url: u.toString(), method: 'GET' }) as { result: string; reasons?: string[]; options?: Opt[]; protocol?: string };
+  const method = spec.method === 'POST' ? 'POST' : 'GET';
+  const q = await agent.quote({ url: u.toString(), method }) as { result: string; reasons?: string[]; options?: Opt[]; protocol?: string; httpStatus?: number };
   if (q.protocol === 'mpp') return { result: 'refused' as const, reasons: ['mpp_not_paid: pay-mcp does not pay MPP challenges, so there is nothing to trust'] };
-  if (!q.options) return { result: 'refused' as const, reasons: q.result === 'not_required' ? ['not_a_paid_url: the URL did not answer 402 Payment Required'] : (q.reasons ?? ['no_payment_requirements']) };
-  // A recipient that is not a payment address is never shown to you or stored
-  if (q.options.some((o) => !validPayTo(o.payTo))) return { result: 'refused' as const, reasons: ['invalid_pay_to: a payment option names a recipient that is not a Solana or EVM address'] };
-  // Options that only fail because the recipient is not trusted yet (or already pass): trusting fixes exactly these
+  if (!q.options) {
+    const st = q.httpStatus ? ` (HTTP ${q.httpStatus} to ${method})` : '';
+    return { result: 'refused' as const, reasons: q.result === 'not_required' ? [`not_a_paid_url: the URL did not answer 402 Payment Required${st}${method === 'GET' ? '; if it prices only POST requests, call x402_trust with method POST' : ''}`] : (q.reasons ?? ['no_payment_requirements']) };
+  }
+  // Options that only fail because the recipient is not trusted yet (or already pass): trusting fixes exactly these.
+  // Other options (another chain, over a limit) are never shown or stored, and their text is not returned.
   const fixable = q.options.filter((o) => o.ok || (o.reasons.length > 0 && o.reasons.every((r) => PAYTO_REASON.test(r))));
   if (!fixable.length) {
-    return { result: 'refused' as const, reasons: ['trusting_would_not_help: every payment option fails another rule', ...q.options.flatMap((o) => o.reasons.filter((r) => !PAYTO_REASON.test(r)))].slice(0, 12), options: q.options };
+    const why = [...new Set(q.options.flatMap((o) => o.reasons.filter((r) => !PAYTO_REASON.test(r)).map((r) => r.split(':')[0])))];
+    return { result: 'refused' as const, reasons: ['trusting_would_not_help: every payment option fails another rule', ...why].slice(0, 12) };
   }
+  // A recipient that is not a payment address is never shown to you or stored
+  if (fixable.some((o) => !validPayTo(o.payTo))) return { result: 'refused' as const, reasons: ['invalid_pay_to: a payment option names a recipient that is not a Solana or EVM address'] };
   const p = d.policy;
   const trusted = new Set(p.trustedPayTo.map(normalizePayTo));
   const fresh = [...new Set(fixable.map((o) => normalizePayTo(o.payTo)).filter((x) => !trusted.has(x)))];
@@ -127,7 +139,8 @@ export async function trustSeller(d: TrustDeps, spec: { url: string }) {
   const lines = fixable.map((o) => `- ${fmt(o)}, paid to ${o.payTo}${trusted.has(normalizePayTo(o.payTo)) ? ' (already trusted)' : ''}`).join('\n');
   const message = `Trust seller ${host} for x402 payments?\n${lines}\n`
     + `Your limits stay as set (at most ${p.maxUsdPerPayment} USD per payment, ${p.maxUsdPerDay} USD and ${p.maxPaymentsPerDay} payments per day). `
-    + `A trusted recipient can be paid through any seller you allow. Nothing is paid now. Saved in ${d.trust.path}; undo with x402_untrust.`;
+    + `After this, ${host} can ask for payment to any of your ${trusted.size + fresh.length} trusted recipients, and any of your ${new Set([...p.allowedDomains, host]).size} allowed sellers can ask for payment to the new recipient${fresh.length === 1 ? '' : 's'}. `
+    + `Nothing is paid now. Saved in ${d.trust.path}; undo with x402_untrust.`;
   const ans = await d.confirm(message, 'Trust this seller as described above');
   if (ans === 'unsupported') {
     return { result: 'refused' as const, reasons: ['confirmation_required: this client cannot ask you (MCP elicitation), so a seller cannot be trusted from here'],

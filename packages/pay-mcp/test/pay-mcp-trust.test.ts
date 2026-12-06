@@ -85,4 +85,28 @@ describe('x402_trust', () => {
     expect(r.result).toBe('refused');
     expect(asked).toBe(false);
   });
+  it('POST-only seller: GET says why; method POST trusts it. Another chain beside Solana is ignored, not refused', async () => {
+    const policy = policyFromEnv({ X402_NETWORK: 'devnet' });
+    const dir = mkdtempSync(join(tmpdir(), 'paymcp-trust3-'));
+    const pr = { x402Version: 2, resource: { url: 'https://post.test/run' }, accepts: [
+      { scheme: 'exact', network: 'aptos:2', asset: '0x1', amount: '10000', payTo: '0x' + 'ab'.repeat(32), maxTimeoutSeconds: 60 },
+      { scheme: 'exact', network: NETWORKS.devnet, asset: DUSDC, amount: '10000', payTo: PAYTO, maxTimeoutSeconds: 60, extra: { feePayer: 'FEE' } }] };
+    const f = (async (_u: unknown, init?: RequestInit) => (init?.method === 'POST'
+      ? new Response('{}', { status: 402, headers: { 'payment-required': encodePaymentRequiredHeader(pr as never) } })
+      : new Response('no', { status: 405 }))) as typeof fetch;
+    const deps = { policy, wallet: null, history: jsonlHistory(join(dir, 'h.jsonl'), () => policy.mints), fetch: f, confirm: async () => 'accept' as const, trust: fileTrustStore(join(dir, 't.json')), hostCheck: async () => null, now: () => NOW };
+    const g = await trustSeller(deps, { url: 'https://post.test/run' });
+    expect(JSON.stringify(g)).toContain('HTTP 405'); expect(JSON.stringify(g)).toContain('method POST');
+    const r = await trustSeller(deps, { url: 'https://post.test/run', method: 'POST' });
+    expect(r).toMatchObject({ result: 'trusted', payTo: [PAYTO] });
+  });
+  it('trust file: hosts with a port or IPv6 survive a restart; malformed entries are dropped', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'paymcp-trust4-'));
+    const st = fileTrustStore(join(dir, 't.json'));
+    st.add({ domain: 'api.x.test:8443', payTo: [PAYTO], at: 'now' });
+    st.add({ domain: '[2001:db8::1]', payTo: ['0xAbCdEf0123456789aBcDeF0123456789AbCdEf01'], at: 'now' });
+    const again = fileTrustStore(join(dir, 't.json')).list();
+    expect(again.map((e) => e.domain)).toEqual(['api.x.test:8443', '[2001:db8::1]']);
+    expect(again[1].payTo).toEqual(['0xabcdef0123456789abcdef0123456789abcdef01']);
+  });
 });
