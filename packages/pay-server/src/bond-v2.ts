@@ -67,7 +67,9 @@ export interface BondSellerV2Config {
   fetchImpl?: typeof fetch;
 }
 
-interface V2Fields { protocol: 2; jobHash: string; outputHash?: string; status?: JobStatusV2; sellerSignature?: string; result?: string }
+/** Terms of the open that the generic job record does not hold (stored at prepare time since 0.15.7). */
+interface V2Terms { grace: string; reviewWindow: string; sellerShareBps: number; arbiter: string | null; arbiterWindow: string }
+interface V2Fields { protocol: 2; jobHash: string; outputHash?: string; status?: JobStatusV2; sellerSignature?: string; result?: string; terms?: V2Terms }
 const v2meta = (j: BondJob) => ((j.meta ?? {}) as { v2?: V2Fields }).v2;
 
 export function createBondSellerV2(cfg: BondSellerV2Config) {
@@ -157,13 +159,15 @@ export function createBondSellerV2(cfg: BondSellerV2Config) {
     // Every term is compared with what was stored when this open was prepared, not with the current configuration:
     // changing the configuration must not orphan deals already open. The seller payout is not compared: only the seller
     // can change it (set_payout), and the program checks its owner at every payment.
-    const jt = j.terms as unknown as Record<string, unknown>;
-    const same = (k: string, v: string) => String(jt[k] ?? '') === v;
+    // Price, bond, deposit and deadline are in the job record; the other terms in meta.v2.terms (stored at prepare time).
+    // Records prepared before that field existed are compared with the current configuration, as before.
+    const m = v2meta(j)!;
+    const x: V2Terms = m.terms ?? { grace: String(t.grace), reviewWindow: String(t.reviewWindow), sellerShareBps: t.sellerShareBps, arbiter: t.arbiter?.toBase58() ?? null, arbiterWindow: String(t.arbiterWindow) };
     return d.seller.equals(seller) && d.buyer.toBase58() === j.buyer && d.mint.equals(mint)
-      && same('price', String(d.price)) && same('sellerBond', String(d.sellerBond)) && same('buyerDeposit', String(d.buyerDeposit))
-      && same('deliverBy', String(d.deliverBy)) && same('grace', String(d.grace)) && same('reviewWindow', String(d.reviewWindow))
-      && same('sellerShareBps', String(d.sellerShareBps)) && (jt.arbiter ?? null) === (d.arbiter?.toBase58() ?? null) && same('arbiterWindow', String(d.arbiterWindow))
-      && toHex(d.jobHash) === v2meta(j)!.jobHash;
+      && String(d.price) === j.terms.price && String(d.sellerBond) === j.terms.sellerBond && String(d.buyerDeposit) === j.terms.buyerDeposit
+      && String(d.deliverBy) === j.terms.deliverBy && String(d.grace) === x.grace && String(d.reviewWindow) === x.reviewWindow
+      && d.sellerShareBps === x.sellerShareBps && (d.arbiter?.toBase58() ?? null) === x.arbiter && String(d.arbiterWindow) === x.arbiterWindow
+      && toHex(d.jobHash) === m.jobHash;
   }
 
   return {
@@ -204,7 +208,7 @@ export function createBondSellerV2(cfg: BondSellerV2Config) {
       await store.put({
         deal, buyer, nonce: String(nonce), preparedAt: new Date().toISOString(),
         terms: { price: terms.price, sellerBond: terms.sellerBond, buyerDeposit: terms.buyerDeposit, deliverBy: terms.deliverBy, lateWindow: '0', payWindow: '0' },
-        meta: { ...(meta ?? {}), input, v2: { protocol: 2, jobHash: toHex(jobHash) } satisfies V2Fields },
+        meta: { ...(meta ?? {}), input, v2: { protocol: 2, jobHash: toHex(jobHash), terms: { grace: terms.grace, reviewWindow: terms.reviewWindow, sellerShareBps: terms.sellerShareBps, arbiter: terms.arbiter, arbiterWindow: terms.arbiterWindow } } satisfies V2Fields },
       });
       return { deal, nonce: String(nonce), terms, jobHash: toHex(jobHash), transaction: signed.serialize({ requireAllSignatures: false }).toString('base64') };
     },
@@ -334,6 +338,11 @@ export function bondJobServiceV2(o: BondJobV2Options) {
   const active = (j: BondJob) => !metaOf(j).closed && !metaOf(j).expired;
   async function patch(deal: string, m: Partial<Meta>) { const j = await store.get(deal); if (j) await store.put({ ...j, meta: { ...metaOf(j), ...m } }); }
   const inflight = new Map<string, Promise<JobDeliveryV2 | { status: number; error: string }>>();
+  let clockMemo: { at: number; t: number } | null = null;
+  async function chainSeconds() {
+    if (!clockMemo || Date.now() - clockMemo.at > 5_000) clockMemo = { at: Date.now(), t: Number(await s.chainNow()) };
+    return clockMemo.t + Math.floor((Date.now() - clockMemo.at) / 1000);
+  }
 
   async function finish(deal: string, d: v2.DealV2, status: JobStatusV2, result: string) {
     // With a non-refundable share and no arbiter, a failed job is released (the buyer gets the whole deposit back) instead of marked.
@@ -431,7 +440,10 @@ export function bondJobServiceV2(o: BondJobV2Options) {
         const j = await store.get(deal);
         if (!j) return json(404, { error: 'unknown deal' });
         const origin = (o.publicOrigin ?? url.origin).replace(/\/+$/, '');
-        if (!(await verifyDeliverSignatureV2(j.buyer, deal, origin, Number(b.expires), String(b.signature ?? ''), Number(await s.chainNow())))) return json(401, { error: 'bad or expired signature' });
+        // Signature first (no RPC for a forged request), then the expiry against chain time (cached for a few seconds)
+        const exp = Number(b.expires);
+        if (!(await verifyDeliverSignatureV2(j.buyer, deal, origin, exp, String(b.signature ?? ''), exp))) return json(401, { error: 'bad or expired signature' });
+        if (!(await verifyDeliverSignatureV2(j.buyer, deal, origin, exp, String(b.signature ?? ''), await chainSeconds()))) return json(401, { error: 'bad or expired signature' });
         if (inflight.has(deal) && !metaOf(j).delivered) return json(202, { deal, status: 'working' });
         const r = await deliverJob(deal);
         if ('error' in r) return r.status === 202 ? json(202, { deal, status: 'working' }) : json(r.status, { error: r.error });

@@ -29,7 +29,11 @@ from pydantic import BaseModel, Field
 # Exact version: a later release is not run until this line is changed on purpose
 PAY_SERVER_PACKAGE = "@agent402-dev/pay-server@0.15.6"
 # Only what npx needs to run; LLM provider keys and other secrets stay out of the child process
-CHILD_ENV_KEYS = ("PATH", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SYSTEMROOT", "TEMP", "TMP", "TMPDIR", "npm_config_cache")
+CHILD_ENV_KEYS = ("PATH", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SYSTEMROOT", "TEMP", "TMP", "TMPDIR",
+                  # proxies, private registries and private CAs keep working
+                  "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy",
+                  "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE")
+CHILD_ENV_PREFIXES = ("npm_config_", "NPM_CONFIG_")
 LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
 CHECK_TIMEOUT_SECONDS = 120
 
@@ -38,9 +42,12 @@ class PrepayCheckInput(BaseModel):
     url: str = Field(..., description="The full URL of the x402 paid endpoint to check.")
 
 
-def _origin(url: str) -> tuple[str, str, int | None]:
-    parsed = urlparse(url)
-    port = parsed.port or {"https": 443, "http": 80}.get(parsed.scheme)
+def _origin(url: str) -> tuple[str, str, int | None] | None:
+    try:
+        parsed = urlparse(url)
+        port = parsed.port or {"https": 443, "http": 80}.get(parsed.scheme)
+    except ValueError:  # bad port such as :99999 or :abc
+        return None
     return (parsed.scheme, (parsed.hostname or "").lower(), port)
 
 
@@ -67,7 +74,7 @@ class PrepayCheckTool(BaseTool):
     allowed_url: str = ""
 
     def _run(self, url: str) -> str:
-        if not self.allowed_url or _origin(url) != _origin(self.allowed_url):
+        if not self.allowed_url or _origin(url) is None or _origin(url) != _origin(self.allowed_url):
             return json.dumps(
                 {
                     "url": url,
@@ -101,7 +108,7 @@ class PrepayCheckTool(BaseTool):
                 # workspaces repo, npx would resolve the package to the
                 # local workspace instead of the published one.
                 cwd=tempfile.gettempdir(),
-                env={k: os.environ[k] for k in CHILD_ENV_KEYS if k in os.environ},
+                env={k: v for k, v in os.environ.items() if k in CHILD_ENV_KEYS or k.startswith(CHILD_ENV_PREFIXES)},
             )
         except FileNotFoundError:
             return json.dumps(

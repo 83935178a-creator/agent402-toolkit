@@ -106,7 +106,20 @@ const show = (a: BondAsset, v: bigint) => fmt(a, v);
 /** The transaction reached the chain and failed there (no tokens moved), as opposed to an unknown outcome. */
 /** Deal.outcome byte for Accepted (bond-client OUTCOMES[0]). */
 const OUTCOME_ACCEPTED = 0;
-const onChainFailure = (msg: string) => /^transaction \S+ failed: /.test(msg);
+// Also an RPC that refused to send it (preflight failure, e.g. too little balance): nothing was sent
+const onChainFailure = (msg: string) => /^transaction \S+ failed: /.test(msg) || /^rpc sendTransaction: /.test(msg);
+/** An open with this seller ended "unknown" in the last 3 minutes: wait for it before opening another. */
+export async function pendingUnknownOpen(d: BondV2Deps, seller: string): Promise<string | null> {
+  const since = (d.now?.() ?? new Date()).getTime() - 180_000;
+  for (const e of d.history.list(200)) {
+    if (Date.parse(e.at) < since) break;
+    if (!e.url.startsWith('bond:v2-open:') || e.payTo !== seller || e.result !== 'unknown') continue;
+    const deal = e.url.slice('bond:v2-open:'.length);
+    const st = await readDeal(d, deal).catch(() => undefined);
+    return st ? `an earlier open with this seller landed after all: deal ${deal} (use it; bond_v2_result / bond_v2_job_status)` : `an earlier open with this seller (deal ${deal}) may still land; wait about 3 minutes from it, then check bond_v2_job_status before starting another`;
+  }
+  return null;
+}
 const PAYOUT_NOT_ATA = 'the seller payout account is not the seller\'s associated token account (an account the seller could close would block your acceptance)';
 
 /** bond_v2_quote: the seller's v2 terms and whether they pass this wallet's rules. Never signs. */
@@ -142,6 +155,8 @@ export async function bondV2Start(d: BondV2Deps, url: string, input: string) {
   const pre = evaluateV2(d, quote);
   if (pre.length) return refused(pre);
   const a = (bondAsset(d.policy, d.bond, quote.mint) as { asset: BondAsset }).asset;
+  const pend = await pendingUnknownOpen(d, quote.seller);
+  if (pend) return refused([pend]);
   // Acceptance pays the balance to the recorded seller payout account and fails if that account no longer exists.
   // Only the seller's associated token account can be recreated by the buyer at accept time, so only that one is accepted.
   if (quote.sellerPayout !== await ataOf(quote.seller, a.mint, a.tokenProgram)) return refused([PAYOUT_NOT_ATA]);

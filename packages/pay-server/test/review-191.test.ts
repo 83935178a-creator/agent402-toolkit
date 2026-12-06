@@ -42,7 +42,7 @@ describe('191 seller: marked deal recovered, terms from the prepared open', () =
     const store = memoryBondStore();
     await store.put({ deal, buyer: buyer.toBase58(), nonce: '1', preparedAt: new Date().toISOString(),
       terms: { price: '1000000', sellerBond: '100000', buyerDeposit: '300000', deliverBy: '5000', grace: '3600', reviewWindow: '3600', sellerShareBps: 0, arbiter: null, arbiterWindow: '0' } as never,
-      meta: { result: 'RESULT', hasResult: true, v2: { protocol: 2, jobHash: '00'.repeat(32) } } });
+      meta: { result: 'RESULT', hasResult: true, v2: { protocol: 2, jobHash: '00'.repeat(32), terms: { grace: '3600', reviewWindow: '3600', sellerShareBps: 0, arbiter: null, arbiterWindow: '0' } } } });
     const seller = createBondSellerV2({
       rpcUrl: 'http://rpc.test', programId: client.BOND_V2_PROGRAM_ID, mint: USDC, tokenProgram: TOKEN, store, fetchImpl,
       signer: { publicKey: kp.publicKey, signTransaction: async (t: Transaction) => t, signMessage: async () => new Uint8Array(64) } as never,

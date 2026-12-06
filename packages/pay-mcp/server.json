@@ -7,12 +7,12 @@
     "source": "github",
     "subfolder": "packages/pay-mcp"
   },
-  "version": "0.20.6",
+  "version": "0.20.7",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@agent402-dev/pay-mcp",
-      "version": "0.20.6",
+      "version": "0.20.7",
       "transport": {
         "type": "stdio"
       },
