@@ -85,7 +85,10 @@ export async function verifyBondInfo(info: BondInfo, policy: SpecPolicy): Promis
   if (!isObj(p) || Object.keys(p).length === 0) return result(codes.length ? codes : ['bond_not_token_account'], at);
   if (p.mint !== info.asset) codes.push('bond_asset_mismatch');
   if (p.owner !== info.seller) codes.push('bond_owner_mismatch');
-  if (typeof p.state === 'string' && p.state !== '' && p.state !== 'initialized') codes.push('bond_account_state');
+  const badState = typeof p.state === 'string' && p.state !== '' && p.state !== 'initialized';
+  const delegated = typeof p.delegate === 'string' && p.delegate !== '';
+  const foreignClose = typeof p.closeAuthority === 'string' && p.closeAuthority !== '' && p.closeAuthority !== info.seller;
+  if (badState || delegated || foreignClose) codes.push('bond_account_state');
   const amount = isObj(p.tokenAmount) ? p.tokenAmount.amount : undefined;
   let balance: bigint | null = typeof amount === 'string' && DIGITS.test(amount) && amount.length <= 39 ? BigInt(amount) : null;
   if (balance !== null && balance >= 1n << 128n) balance = null;

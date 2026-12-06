@@ -37,10 +37,12 @@ parse = [
 ]
 
 def rpc(value, slot=123): return {"jsonrpc": "2.0", "id": 1, "result": {"context": {"slot": slot}, "value": value}}
-def acct(owner=TOKEN, mint=USDC, holder=SELLER, amount="5000000", state="initialized"):
+def acct(owner=TOKEN, mint=USDC, holder=SELLER, amount="5000000", state="initialized", **more):
+    info = {"mint": mint, "owner": holder, "state": state, "tokenAmount": {"amount": amount, "decimals": 6, "uiAmountString": "x"}}
+    info.update(more)
     return {"owner": owner, "lamports": 2039280, "executable": False, "data": {"program": "spl-token", "space": 165,
-            "parsed": {"type": "account", "info": {"mint": mint, "owner": holder, "state": state,
-                       "tokenAmount": {"amount": amount, "decimals": 6, "uiAmountString": "x"}}}}}
+            "parsed": {"type": "account", "info": info}}}
+DELEGATE = "De1egate11111111111111111111111111111111111"
 AT = {"readAtSlot": 123, "readCommitment": "confirmed"}
 def res(codes, balance=None, cover=None, at=True):
     r = {"verified": not codes, "code": codes[0] if codes else None, "codes": list(codes)}
@@ -67,6 +69,13 @@ verify = [
      "expect": res(["bond_not_token_account"])},
     {"name": "asset and owner mismatch", "info": INFO, "read": True, "rpc": rpc(acct(mint=OTHER_MINT, holder=ACCT)),
      "expect": res(["bond_asset_mismatch", "bond_owner_mismatch"], "5000000")},
+    {"name": "delegate set", "info": INFO, "read": True, "rpc": rpc(acct(delegate=DELEGATE, delegatedAmount={"amount": "1", "decimals": 6})),
+     "expect": res(["bond_account_state"], "5000000")},
+    {"name": "close authority other than the seller", "info": INFO, "read": True, "rpc": rpc(acct(closeAuthority=DELEGATE)),
+     "expect": res(["bond_account_state"], "5000000")},
+    {"name": "close authority is the seller", "info": INFO, "read": True, "rpc": rpc(acct(closeAuthority=SELLER)), "expect": res([], "5000000", 5.0)},
+    {"name": "frozen with a delegate, one code", "info": INFO, "read": True, "rpc": rpc(acct(state="frozen", delegate=DELEGATE)),
+     "expect": res(["bond_account_state"], "5000000")},
     {"name": "below maxCover", "info": INFO, "read": True, "rpc": rpc(acct(amount="4999999")), "expect": res(["bond_below_max_cover"], "4999999")},
     {"name": "balance unreadable", "info": INFO, "read": True, "rpc": rpc(acct(amount="5e6")), "expect": res(["bond_not_token_account"])},
     {"name": "slot not a safe integer is dropped", "info": INFO, "read": True, "rpc": rpc(acct(), slot=9007199254740992),
@@ -77,7 +86,9 @@ verify = [
 out = {"about": "Shared test vectors for the spec form of the x402 `bond` extension (extensions.bond.info, draft specs/extensions/bond.md). "
        "Every reference implementation must produce exactly these results. The client supports Solana mainnet only and trusts deps.trustedPrograms. "
        "RPC answers are getAccountInfo (jsonParsed, commitment confirmed). When read is false the client must not call the RPC. "
-       "Account data that is not a parsed token account, or a balance that is not an integer string, is bond_not_token_account.",
+       "Account data that is not a parsed token account, or a balance that is not an integer string, is bond_not_token_account. "
+       "A state other than initialized, a delegate, or a close authority other than the seller is bond_account_state (listed once). "
+       "A passing check shows only that the seller holds the balance at the read slot; nothing binds the account to bondProgram.",
        "deps": {"supportedNetworks": [MAIN], "trustedPrograms": [PROG], "usdcMint": USDC, "tokenPrograms": [TOKEN, "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"]},
        "codes": ["bond_invalid", "bond_network_unsupported", "bond_program_untrusted", "bond_read_failed", "bond_account_missing",
                  "bond_not_token_account", "bond_asset_mismatch", "bond_owner_mismatch", "bond_account_state", "bond_below_max_cover"],

@@ -120,10 +120,11 @@ where
     if p.get("owner").and_then(Value::as_str) != Some(f("seller")) {
         codes.push("bond_owner_mismatch");
     }
-    if let Some(state) = p.get("state").and_then(Value::as_str) {
-        if !state.is_empty() && state != "initialized" {
-            codes.push("bond_account_state");
-        }
+    let state = p.get("state").and_then(Value::as_str).unwrap_or("");
+    let delegate = p.get("delegate").and_then(Value::as_str).unwrap_or("");
+    let close = p.get("closeAuthority").and_then(Value::as_str).unwrap_or("");
+    if (!state.is_empty() && state != "initialized") || !delegate.is_empty() || (!close.is_empty() && close != f("seller")) {
+        codes.push("bond_account_state");
     }
     let balance: Option<u128> = p
         .get("tokenAmount")

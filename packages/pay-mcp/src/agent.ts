@@ -59,7 +59,7 @@ export interface AgentDeps {
   evm?: EvmConfig;
   /** Base wallet (X402_EVM_KEY_PATH), used only for an option on the allowed Base network that passed every rule */
   evmWallet?: Wallet | null;
-  /** Opt-in (X402_BOND_PREFER=on): read a 402 `extensions.bond` claim, check it on chain, and ask before paying an unbonded seller. Only adds confirmation */
+  /** Opt-in (X402_BOND_PREFER=on): read a 402 `extensions.bond` claim, check it on chain, and ask before paying at or above a threshold (a balance read is not a lock). Only adds confirmation */
   bond402?: { prefer: BondPreferPolicy; check: BondCheckDeps | null };
   /** Opt-in (X402_ATTESTATION_SIGNERS): check a caller-attached signed attestation about the receiver, offline. Only adds a refusal or a confirmation */
   attestation?: AttestationPolicy;
@@ -266,7 +266,7 @@ export function createAgent(d: AgentDeps) {
       }
     }
     const pick = chooseWithReason(d.policy, evs, d.evm?.prefer ?? 'solana');
-    // Opt-in bond preference: check a claimed bond on chain (never trusted as sent); an unbonded seller can only get an extra confirmation
+    // Opt-in bond preference: check a claimed bond on chain (never trusted as sent); the bond is shown, and the extra confirmation stays unless cover is locked for this payment
     let bond: FetchOutcome['bond'];
     if (d.bond402?.prefer.prefer) {
       const parsed = parseBondClaim((pr as { extensions?: unknown }).extensions);

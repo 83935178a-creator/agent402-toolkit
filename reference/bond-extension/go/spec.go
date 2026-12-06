@@ -148,7 +148,10 @@ func VerifyBondInfo(info map[string]string, policy SpecPolicy, post PostFunc) ma
 	if s, ok := p["owner"].(string); !ok || s != info["seller"] {
 		codes = append(codes, "bond_owner_mismatch")
 	}
-	if state, ok := p["state"].(string); ok && state != "" && state != "initialized" {
+	state, _ := p["state"].(string)
+	delegate, _ := p["delegate"].(string)
+	closeAuth, _ := p["closeAuthority"].(string)
+	if (state != "" && state != "initialized") || delegate != "" || (closeAuth != "" && closeAuth != info["seller"]) {
 		codes = append(codes, "bond_account_state")
 	}
 	var balance *big.Int

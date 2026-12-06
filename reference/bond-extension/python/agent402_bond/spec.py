@@ -98,7 +98,10 @@ def verify_bond_info(info: dict, trusted_programs: Iterable[str], usdc_mint: str
     if p.get("owner") != info["seller"]:
         codes.append("bond_owner_mismatch")
     state = p.get("state")
-    if isinstance(state, str) and state not in ("", "initialized"):
+    delegate, close = p.get("delegate"), p.get("closeAuthority")
+    if ((isinstance(state, str) and state not in ("", "initialized"))
+            or (isinstance(delegate, str) and delegate)
+            or (isinstance(close, str) and close and close != info["seller"])):
         codes.append("bond_account_state")
     ta = p.get("tokenAmount")
     amount = ta.get("amount") if isinstance(ta, dict) else None

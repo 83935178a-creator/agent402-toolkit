@@ -39,14 +39,15 @@ describe('pay-mcp: extensions.bond.info (spec form)', () => {
     if (v.expect.balance !== undefined) expect(r.balance).toBe(v.expect.balance);
   });
 
-  it('a spec-form claim can only remove the extra unbonded confirmation, and only after the on-chain read passes', async () => {
+  it('a spec-form claim never removes the extra confirmation: a passing on-chain read is not a lock', async () => {
     const ok = V.verify.find((x: any) => x.name === 'verified usdc');
     const p = parseBondClaim({ bond: { info: ok.info } }) as { claim: any };
     const policy = { prefer: true, unbondedConfirmAboveUsd: 0.05 };
     const unread = await verifyBondClaim(deps(undefined), p.claim);
     expect(unbondedNeedsConfirm(policy, 1, unread)).toBe(true);
     const read = await verifyBondClaim(deps(ok.rpc), p.claim);
-    expect(unbondedNeedsConfirm(policy, 1, read)).toBe(false);
+    expect(read.verified).toBe(true);
+    expect(unbondedNeedsConfirm(policy, 1, read)).toBe(true);
     // policy off: the bond changes nothing
     expect(unbondedNeedsConfirm({ prefer: false, unbondedConfirmAboveUsd: null }, 1, unread)).toBe(false);
   });

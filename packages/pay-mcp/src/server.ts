@@ -8,7 +8,7 @@
 //   X402_PAUSE_AFTER_REFUSALS  after N refused payment attempts in a row, refuse every payment until restart; off by default (agent.ts)
 //   X402_PAYMENT_ID            'on': send an x402 payment-identifier when the seller's 402 declares it (Solana); off by default (agent.ts)
 //   X402_DISCOVERY_ECHO        'on': copy the seller's declared extensions.bazaar into the payment payload (catalog listing); off by default (agent.ts)
-//   X402_BOND_PREFER / X402_UNBONDED_CONFIRM_ABOVE_USD  check a 402 extensions.bond claim on chain, ask before paying an unbonded seller; off by default (bond-402.ts)
+//   X402_BOND_PREFER / X402_UNBONDED_CONFIRM_ABOVE_USD  check a 402 extensions.bond claim on chain, ask before paying above a threshold (a balance read is not a lock); off by default (bond-402.ts)
 // Allowlists (X402_ALLOWED_DOMAINS, X402_TRUSTED_PAY_TO) default to empty = reject everything
 // Commands: init (create a dedicated payment wallet key file), export-csv (payment history as CSV), verify-receipt, help
 import { attestationPolicyFromEnv } from './attestation.js';

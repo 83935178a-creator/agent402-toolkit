@@ -35,7 +35,7 @@ failing field names. Verify returns `verified: true` only when every check passe
 | `bond_not_token_account` | not a parsed token account of the network's token programs, or balance unreadable | no |
 | `bond_asset_mismatch` | the account holds a different asset | no |
 | `bond_owner_mismatch` | the account is not owned by `seller` | no |
-| `bond_account_state` | frozen or otherwise not usable | no |
+| `bond_account_state` | frozen or otherwise not usable, has a delegate, or has a close authority other than `seller` | no |
 | `bond_below_max_cover` | balance below `maxCover` | no |
 
 A balance read is not a reservation: the same balance can back several quotes at once. Do not present a verified bond
@@ -43,7 +43,7 @@ as cover reserved for one payment.
 
 ## Test vectors
 
-- `test-vectors-spec.json` — spec form (`extensions.bond.info`): 11 parse cases, 14 verify cases, all 10 codes used.
+- `test-vectors-spec.json` — spec form (`extensions.bond.info`): 11 parse cases, 18 verify cases, all 10 codes used. A passing check shows only that `seller` holds at least `maxCover` at the read slot; nothing in it binds the account to `bondProgram`, and buyers have no claim on it until a deal in that program locks funds.
   Regenerate with `python3 tools/make_spec_vectors.py out.json`; `out.json` must be byte-identical to the committed file.
 - `test-vectors.json` — the earlier flat form (`extensions.bond`, scheme `agent402-bond-v2`) still emitted by our own
   seller; kept until sellers move to the spec form.

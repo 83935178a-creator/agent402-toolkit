@@ -106,6 +106,9 @@ async function readBondClaim(d: BondCheckDeps, c: BondClaim): Promise<Omit<BondC
   if (p.mint !== c.asset.mint) reasons.push('bond account holds a different mint than claimed');
   if (p.owner !== c.seller) reasons.push('bond account does not belong to the claimed seller');
   if (p.state && p.state !== 'initialized') reasons.push(`bond account is ${p.state}`);
+  // Someone other than the seller who can move or close the account: the balance says even less about cover (x402#4597 review).
+  if (typeof p.delegate === 'string' && p.delegate) reasons.push('bond account has a delegate');
+  if (typeof p.closeAuthority === 'string' && p.closeAuthority && p.closeAuthority !== c.seller) reasons.push('bond account has a close authority other than the seller');
   const balance = typeof p.tokenAmount?.amount === 'string' && /^\d+$/.test(p.tokenAmount.amount) ? BigInt(p.tokenAmount.amount) : null;
   if (balance === null) reasons.push('bond balance could not be read');
   else if (balance < c.maxCover) reasons.push('bond balance is below the claimed maxCover');
@@ -114,7 +117,7 @@ async function readBondClaim(d: BondCheckDeps, c: BondClaim): Promise<Omit<BondC
 }
 
 export interface BondPreferPolicy {
-  /** X402_BOND_PREFER = "on": ask a human before paying an unbonded seller at or above unbondedConfirmAboveUsd */
+  /** X402_BOND_PREFER = "on": ask a human before paying at or above unbondedConfirmAboveUsd unless the bond is locked for this payment */
   prefer: boolean;
   unbondedConfirmAboveUsd: number | null;
 }
@@ -128,11 +131,14 @@ export function bondPreferPolicy(env: Record<string, string | undefined>): BondP
 }
 
 /**
- * Extra confirmation for an unbonded (or unverified) seller. Returns true only to ADD a confirmation;
+ * Extra confirmation for a seller whose bond is not locked for this payment. Returns true only to ADD a confirmation;
  * the caller ORs it with its existing confirmation result, so a verified bond never removes one.
+ * A passing balance read (`verified`) does not skip it: nothing ties the account to the bond program, and the
+ * buyer has no claim on it until a Bond v2 deal opens. Only a check reserved for this payment could skip it,
+ * and no x402 read does that today (`reservedForThisPayment` is always false).
  */
 export function unbondedNeedsConfirm(p: BondPreferPolicy, usd: number | null, check: BondCheck | null): boolean {
   if (!p.prefer || p.unbondedConfirmAboveUsd === null) return false;
-  if (check?.verified) return false;
+  if (check?.verified && (check.reservedForThisPayment as boolean) === true) return false;
   return usd === null || usd >= p.unbondedConfirmAboveUsd;
 }

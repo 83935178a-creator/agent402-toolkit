@@ -8,9 +8,9 @@ const SELLER = '3re9JiNpYbXqhRN4bE6R3F8wWnZiYHjZ1rmQWb8WTGYH';
 const ACCT = 'GanWohB7ZyF9UES1rWRr9VS7yrHQCRNb2kWoGdq8uf8R';
 const ext = () => ({ bond: bondExtension({ seller: SELLER, bondAccount: ACCT, asset: 'USDC', mint: USDC, maxCover: '5000000' }) });
 const rpc = (value: unknown) => (async () => new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { value } }))) as unknown as typeof fetch;
-const acct = (o: Partial<{ mint: string; owner: string; amount: string; prog: string; state: string }> = {}) => ({
+const acct = (o: Partial<{ mint: string; owner: string; amount: string; prog: string; state: string; delegate: string; closeAuthority: string }> = {}) => ({
   owner: o.prog ?? 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA',
-  data: { parsed: { info: { mint: o.mint ?? USDC, owner: o.owner ?? SELLER, state: o.state ?? 'initialized', tokenAmount: { amount: o.amount ?? '7000000' } } } },
+  data: { parsed: { info: { mint: o.mint ?? USDC, owner: o.owner ?? SELLER, state: o.state ?? 'initialized', tokenAmount: { amount: o.amount ?? '7000000' }, ...(o.delegate ? { delegate: o.delegate } : {}), ...(o.closeAuthority ? { closeAuthority: o.closeAuthority } : {}) } } },
 });
 const deps = (f: typeof fetch) => ({ fetch: f, rpcUrl: 'https://rpc.example', v2Program: PROGRAM, usdcMint: USDC });
 
@@ -35,6 +35,8 @@ describe('pay-mcp: 402 extensions.bond check (B1-b)', () => {
       [acct({ owner: ACCT }), 'claimed seller'],
       [acct({ prog: PROGRAM }), 'not a token account'],
       [acct({ state: 'frozen' }), 'frozen'],
+      [acct({ delegate: ACCT }), 'has a delegate'],
+      [acct({ closeAuthority: ACCT }), 'close authority other than the seller'],
     ] as const) {
       const r = await verifyBondClaim(deps(rpc(a)), c);
       expect(r.verified).toBe(false);
@@ -42,6 +44,7 @@ describe('pay-mcp: 402 extensions.bond check (B1-b)', () => {
       expect(r.reasons.join(' ')).toContain(why);
     }
     expect((await verifyBondClaim(deps(rpc(null)), c)).reasons).toContain('bond account does not exist');
+    expect((await verifyBondClaim(deps(rpc(acct({ closeAuthority: SELLER }))), c)).verified).toBe(true);
     const wrongProgram = await verifyBondClaim({ ...deps(rpc(acct())), v2Program: SELLER }, c);
     expect(wrongProgram.verified).toBe(false);
     const broken = await verifyBondClaim(deps((async () => { throw new Error('down'); }) as unknown as typeof fetch), c);
@@ -102,7 +105,9 @@ describe('pay-mcp: 402 extensions.bond check (B1-b)', () => {
     expect(unbondedNeedsConfirm(p, 0.5, null)).toBe(true);
     expect(unbondedNeedsConfirm(p, 0.5, unverified)).toBe(true);
     expect(unbondedNeedsConfirm(p, null, null)).toBe(true);
-    expect(unbondedNeedsConfirm(p, 100, verified)).toBe(false);
+    // a passing balance read is not a lock: it does not skip the extra confirmation
+    expect(unbondedNeedsConfirm(p, 100, verified)).toBe(true);
+    expect(unbondedNeedsConfirm(p, 0.49, verified)).toBe(false);
   });
 });
 
@@ -144,10 +149,11 @@ describe('pay-mcp agent: X402_BOND_PREFER', () => {
     expect(a.reasons).toEqual(b.reasons);
     expect(a.payment).toEqual(b.payment);
   });
-  it('on: a verified bond of the receiver adds nothing; unbonded, unverified or someone else\'s bond asks first', async () => {
+  it('on: every bond state asks first above the threshold; a verified balance read is shown but does not skip the confirmation', async () => {
     const ok = await agentWith(prWith(PAYTO), ON, acct({ mint: DUSDC, owner: PAYTO })).quote({ url: `https://${HOST}/paid` });
     expect(ok.bond?.verified).toBe(true);
-    expect(ok.reasons).toEqual([]);
+    expect(ok.bond?.reservedForThisPayment).toBe(false);
+    expect(ok.reasons).toEqual(['will_ask_for_confirmation']);
     const none = await agentWith(prWith(null), ON, null).quote({ url: `https://${HOST}/paid` });
     expect(none.reasons).toEqual(['will_ask_for_confirmation']);
     const low = await agentWith(prWith(PAYTO), ON, acct({ mint: DUSDC, owner: PAYTO, amount: '1' })).quote({ url: `https://${HOST}/paid` });
