@@ -1,6 +1,7 @@
 // Seller lock check before paying (asset-neutral): reads the seller's registration, verifies signatures, reads each lock on-chain
 // and checks how much is still locked minDays from now. Only irrevocable locks signed by their recipient count.
 import { readLock, type AccountsFetcher, type LockProtocol } from './locks.js';
+import { readCappedText } from './read-capped.js';
 import { type LockAsset, type PayPolicy, WSOL_MINT } from './policy.js';
 import { REGISTRATION_PATH, verifyRegistration } from './registration.js';
 import { formatUnits as fmt } from './units.js';
@@ -36,9 +37,9 @@ export async function checkCommitment(o: { origin: string; payTo: string; policy
 
   let doc: unknown;
   try {
-    const res = await o.fetch(`${o.origin}${REGISTRATION_PATH}`, { redirect: 'manual' });
+    const res = await o.fetch(`${o.origin}${REGISTRATION_PATH}`, { redirect: 'manual', signal: AbortSignal.timeout(15_000) });
     if (res.status !== 200) { facts.registration = `missing (http ${res.status})`; return fail(`lock_registration_missing: ${host}${REGISTRATION_PATH}`); }
-    const text = (await res.text()).slice(0, 65_536);
+    const text = await readCappedText(res, 65_536);
     doc = JSON.parse(text);
   } catch { facts.registration = 'unreadable'; return fail(`lock_registration_unreadable: ${host}${REGISTRATION_PATH}`); }
   const v = await verifyRegistration(doc, host, o.now);

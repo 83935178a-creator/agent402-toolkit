@@ -13,8 +13,9 @@ const payment = { resource: URL_, network: NET, asset: USDC, amount: '50000', pa
 const chain = (amount: number): ChainTx => ({ meta: { err: null,
   preTokenBalances: [{ mint: USDC, owner: PAY_TO, uiTokenAmount: { amount: '0' } }],
   postTokenBalances: [{ mint: USDC, owner: PAY_TO, uiTokenAmount: { amount: String(amount) } }] } });
+const SELLER_KEY = Keypair.generate();
 async function receipt(amount = '50000') {
-  const s = await receiptSignerFromBytes(Keypair.generate().secretKey);
+  const s = await receiptSignerFromBytes(SELLER_KEY.secretKey);
   return signReceipt(s, { issuedAt: payment.at, request: { method: 'GET', path: '/x402/job?w=1', bodySha256: null }, response: { status: 200, bodySha256: 'a'.repeat(64) },
     payment: { network: NET, asset: USDC, amount, payTo: PAY_TO, transaction: TX } });
 }
@@ -28,9 +29,15 @@ describe('proof bundle', () => {
   it('a bundle with a matching receipt verifies against the rules and the chain', async () => {
     const b = await buildProofBundle({ agent: { registry: 'solana:x:8oo4', asset: 'HYcW' }, policy, preflight: { url: URL_, fixes: 0, codes: [] }, payment, receipt: await receipt() });
     expect(b).toMatchObject({ v: 1, kind: 'agent402.payment-proof', policyHash: expect.stringMatching(/^[0-9a-f]{64}$/) });
-    const v = await verifyProofBundle(JSON.parse(JSON.stringify(b)), { policy, chainTx: chain(50000) });
+    const v = await verifyProofBundle(JSON.parse(JSON.stringify(b)), { policy, chainTx: chain(50000), expectedSigner: SELLER_KEY.publicKey.toBase58() });
     expect(v.reasons).toEqual([]);
     expect(v.verified).toBe(true);
+    // 186: without the seller's key pinned, a receipt is not proof (anyone can sign one with a key of their own)
+    const unpinned = await verifyProofBundle(JSON.parse(JSON.stringify(b)), { policy, chainTx: chain(50000) });
+    expect(unpinned).toMatchObject({ verified: false, consistent: true });
+    expect(unpinned.reasons.join()).toMatch(/receipt_signer_not_pinned/);
+    const otherKey = await verifyProofBundle(JSON.parse(JSON.stringify(b)), { policy, chainTx: chain(50000), expectedSigner: Keypair.generate().publicKey.toBase58() });
+    expect(otherKey.verified).toBe(false);
   });
   it('flags other rules, a recipient or host outside them, a receipt for a different amount, a pre-check with fixes, and a short on-chain amount', async () => {
     const other = policyFromEnv({ X402_ALLOWED_DOMAINS: 'other.example', X402_TRUSTED_PAY_TO: 'Buyer1111111111111111111111111111111111111' });

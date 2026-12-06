@@ -10,6 +10,8 @@ import { BOND_PROGRAM } from './bond.js';
 import { evaluate, type BondJobDeps } from './bond-job.js';
 import { evaluateV2, type BondV2Deps, type BondV2Policy } from './bond-v2.js';
 import { domainCheck } from './policy.js';
+import { readCappedText } from './read-capped.js';
+import { hostTextBlocked, publicHostProblem } from './netguard.js';
 
 /** Seconds as a short readable duration: 600 → "10 min", 3600 → "1 h", 5400 → "1.5 h", 172800 → "2 d". */
 export function dur(s: number): string {
@@ -31,8 +33,8 @@ export function directoryUrlProblem(url: string): string | null {
   try { u = new URL(url); } catch { return 'not a URL'; }
   if (u.protocol !== 'https:') return 'not https';
   if (u.username || u.password || u.search || u.hash) return 'credentials, query or fragment';
-  const h = u.hostname.toLowerCase();
-  if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal') || /^[\d.]+$/.test(h) || h.includes(':') || !h.includes('.')) return 'not a public host name';
+  const h = u.hostname.toLowerCase().replace(/\.$/, '');
+  if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal') || /^[\d.]+$/.test(h) || h.includes(':') || !h.includes('.') || hostTextBlocked(h)) return 'not a public host name';
   return null;
 }
 
@@ -63,8 +65,7 @@ export function checkDirectory(doc: unknown): string[] {
 
 async function getText(f: typeof fetch, url: string, ms: number, max: number): Promise<{ status: number; text: string }> {
   const r = await f(url, { signal: AbortSignal.timeout(ms), redirect: 'error', headers: { accept: 'application/json' } });
-  const text = await r.text();
-  if (text.length > max) throw new Error('response too large');
+  const text = await readCappedText(r, max);
   return { status: r.status, text };
 }
 
@@ -110,6 +111,8 @@ export async function bondFindSellers(d: BondJobDeps, o: FindOptions = {}) {
     const url = e.url.replace(/\/+$/, '');
     const base = { url, listedAt: e.listedAt, ...(e.operator ? { operator: e.operator } : {}) };
     let body: unknown;
+    // Directory entries are outside the payment allowlist: never ask a host that resolves to a private address
+    if (await publicHostProblem(new URL(url).hostname)) return { ...base, reachable: false as const, problem: 'host resolves to a private, loopback or reserved address' };
     try {
       const r = await getText(d.fetch, `${url}/quote`, 10_000, 100_000);
       if (r.status !== 200) return { ...base, reachable: false as const, problem: `quote: HTTP ${r.status}` };

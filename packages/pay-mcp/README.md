@@ -233,7 +233,7 @@ Node 20+. Without `X402_ALLOWED_DOMAINS` and `X402_TRUSTED_PAY_TO` every payment
 | `bond_v2_reject` | Bond v2: record that you will not accept, with a reason code (default `other`). Signs nothing; after the review window `bond_v2_settle` returns your deposit |
 | `bond_v2_settle` | Bond v2: settle once the outcome is fixed and claim both shares to the recorded payout accounts (network fee only). Your share goes in one transaction and the seller's in a second, so a seller claim that fails (for example a closed payout account) does not hold up yours |
 
-Proof bundle (command line only, read only): `npx -y @agent402-dev/pay-mcp verify-proof --bundle proof.json [--rules-from-env]` checks a payment proof bundle from `@agent402-dev/pay-mcp/proof-bundle` (hash of the spending rules, 402 pre-check, payment, seller receipt; the payment on chain through the receipt). `verified` is true only with a valid seller receipt; without one the result is at most `consistent`. It signs nothing.
+Proof bundle (command line only, read only): `npx -y @agent402-dev/pay-mcp verify-proof --bundle proof.json --signer <seller receipt key> [--rules-from-env]` checks a payment proof bundle from `@agent402-dev/pay-mcp/proof-bundle` (hash of the spending rules, 402 pre-check, payment, seller receipt; the payment on chain through the receipt). `verified` is true only with a valid seller receipt signed by the key you pass with `--signer` (anyone can sign a receipt with a key of their own); otherwise the result is at most `consistent`. The on-chain check confirms a transfer of that amount to that recipient; it does not prove who paid. It signs nothing.
 
 The log never stores keys or signed payment payloads.
 

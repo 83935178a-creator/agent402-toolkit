@@ -91,6 +91,9 @@ export function taskServerOptions(): ServerOptions {
 }
 
 type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean };
+/** Waits running at once in this process (deal addresses) */
+const MAX_ACTIVE_WAITS = 10;
+const activeWaits = new Set<string>();
 const out = (obj: unknown, isError = false): ToolResult => ({ content: [{ type: 'text', text: JSON.stringify(obj, null, 2) }], ...(isError ? { isError } : {}) });
 
 export interface WaitToolDeps {
@@ -127,6 +130,13 @@ export function registerBondV2WaitTask(server: McpServer, url: z.ZodTypeAny, dea
       if (plain && a.intervalSeconds === undefined) lim.intervalMs = WAIT_LIMITS.plainDefaultIntervalMs;
       if (d.defaultIntervalMs !== undefined && a.intervalSeconds === undefined) lim.intervalMs = d.defaultIntervalMs;
       d.onLimits?.({ ...lim }, plain);
+      // At most MAX_ACTIVE_WAITS waits at once and one per deal (each wait polls the chain and the seller)
+      if (activeWaits.size >= MAX_ACTIVE_WAITS || activeWaits.has(a.deal)) {
+        const task = await extra.taskStore.createTask({ ttl: 600_000, pollInterval: d.pollIntervalMs ?? 5_000 });
+        await extra.taskStore.storeTaskResult(task.taskId, 'completed', out({ result: 'refused', reason: activeWaits.has(a.deal) ? 'a wait for this deal is already running' : `at most ${MAX_ACTIVE_WAITS} waits at once; try again later` }, true));
+        return { task };
+      }
+      activeWaits.add(a.deal);
       const task = await extra.taskStore.createTask({ ttl: lim.maxWaitMs + 600_000, pollInterval: d.pollIntervalMs ?? 5_000 });
       const store = extra.taskStore;
       // A plain call ends when its request is cancelled; a task call ends when the task is cancelled
@@ -152,7 +162,7 @@ export function registerBondV2WaitTask(server: McpServer, url: z.ZodTypeAny, dea
           res = out({ result: 'error', reason: (e as Error).message }, true);
         }
         try { if (!(await cancelled())) await store.storeTaskResult(task.taskId, 'completed', res); } catch { /* cancelled or expired: nothing to store */ }
-      })();
+      })().finally(() => activeWaits.delete(a.deal));
       return { task };
     },
     getTask: async (_args, extra) => extra.taskStore.getTask(extra.taskId),

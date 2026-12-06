@@ -181,7 +181,7 @@ export async function bondV2Start(d: BondV2Deps, url: string, input: string) {
     if (!(await verifySignature(await getPublicKeyFromAddress(quote.seller as Address), p.signatures[0] as SignatureBytes, p.message))) reasons.push('open: the seller signature is missing or invalid');
   } catch { reasons.push('open: the seller signature is missing or invalid'); }
   if (deliverBy - now > BigInt(Math.round(d.bond.maxDays * 86_400))) reasons.push(`delivery deadline is more than ${d.bond.maxDays} days away (X402_BOND_MAX_DAYS)`);
-  reasons.push(...dailyCheck(d, a, t.buyerDeposit));
+  reasons.push(...dailyCheck(d, a, t.buyerDeposit, quote.seller));
   if (reasons.length) { record(d, 'v2-open', deal, { amount: t.buyerDeposit.toString(), payTo: quote.seller, reasons }, a.mint); return { ...refused(reasons), deal }; }
 
   const ifNot = t.sellerShareBps > 0 ? `If you do not accept, the seller keeps ${t.sellerShareBps / 100}% of your deposit.` : 'If you do not accept, each side gets its own money back.';
@@ -273,7 +273,7 @@ export async function bondV2Accept(d: BondV2Deps, url: string, deal: string) {
   const until = acceptOpenUntil(st);
   if (until === null || now > until) return refused(['the accept deadline has passed; call bond_v2_settle instead']);
   const balance = st.price - st.buyerDeposit;
-  const reasons = dailyCheck(d, a, balance);
+  const reasons = dailyCheck(d, a, balance, st.seller);
   if (reasons.length) { record(d, 'v2-accept', deal, { amount: balance.toString(), payTo: st.seller, reasons }, a.mint); return refused(reasons); }
   // The confirmation threshold is compared with the full price: accepting releases the balance and the locked deposit to the seller
   const h = await askHuman(d, a, st.price, `Accept the work for Agent402 Bond v2 deal ${deal} and pay the balance ${show(a, balance)} to seller ${st.seller}. The seller also gets its bond back and your deposit ${show(a, st.buyerDeposit)}.`);
@@ -296,6 +296,8 @@ export async function bondV2Settle(d: BondV2Deps, deal: string) {
   if (!d.signer) return refused(['no wallet configured (X402_KEYPAIR_PATH)']);
   const st = await readDeal(d, deal);
   if (!st) return refused(['not an Agent402 Bond v2 deal (or already closed)']);
+  // Only deals this wallet is a party to: this wallet pays the network fees, so it must not settle other people's deals
+  if (st.buyer !== d.signer.address && st.seller !== d.signer.address) return refused(['this wallet is not the buyer or the seller of this deal; settle it from a party\'s wallet']);
   const ba = bondAsset(d.policy, d.bond, st.mint);
   if ('refused' in ba) return refused(ba.refused);
   const a = ba.asset;
@@ -322,6 +324,8 @@ export async function bondV2Settle(d: BondV2Deps, deal: string) {
       id = await tx.send();
       record(d, 'v2-settle', deal, { signed: true, result: 'paid', settlementTx: id, amount: '0' }, a.mint);
     } catch (e) {
+      // Signed and sent: recorded even when the result is not known (fees may have been paid)
+      record(d, 'v2-settle', deal, { signed: true, result: 'unknown', settlementTx: tx.id, amount: '0', reasons: [(e as Error).message.slice(0, 200)] }, a.mint);
       return { result: 'failed' as const, deal, transaction: tx.id, reasons: [(e as Error).message] };
     }
   }
@@ -335,8 +339,10 @@ export async function bondV2Settle(d: BondV2Deps, deal: string) {
     if (id) {
       // Your part is done; only the seller's own claim failed (for example its payout account is closed). The seller can
       // claim later; nothing more is owed to this wallet.
+      record(d, 'v2-settle', deal, { signed: true, result: 'unknown', settlementTx: tx2.id, amount: '0', reasons: [(e as Error).message.slice(0, 200)] }, a.mint);
       return { result: 'done' as const, deal, transaction: id, settledNow: st.state !== 'Settled', sellerClaim: 'failed' as const, sellerClaimReasons: [(e as Error).message] };
     }
+    record(d, 'v2-settle', deal, { signed: true, result: 'unknown', settlementTx: tx2.id, amount: '0', reasons: [(e as Error).message.slice(0, 200)] }, a.mint);
     return { result: 'failed' as const, deal, transaction: tx2.id, reasons: [(e as Error).message] };
   }
 }

@@ -59,7 +59,7 @@ export interface Check { check: string; ok: boolean; detail?: string }
  * bundle's. With `policy`: the policy hash, and that the resource host and recipient were allowed by it. With `chainTx`
  * (null = not found): that the recipient received the amount in that transaction.
  */
-export async function verifyProofBundle(b: unknown, o: { policy?: PayPolicy; chainTx?: ChainTx | null } = {}) {
+export async function verifyProofBundle(b: unknown, o: { policy?: PayPolicy; chainTx?: ChainTx | null; expectedSigner?: string } = {}) {
   const checks: Check[] = [];
   const notChecked: string[] = [];
   const x = b as Partial<ProofBundle> | null;
@@ -77,7 +77,7 @@ export async function verifyProofBundle(b: unknown, o: { policy?: PayPolicy; cha
   } else notChecked.push('the spending rules (give policy)');
   if (x!.preflight) checks.push({ check: 'preflight_clean', ok: x!.preflight.fixes === 0, detail: x!.preflight.fixes ? x!.preflight.codes.join(', ') : undefined });
   if (x!.receipt) {
-    const r = await verifyReceipt(x!.receipt, { url: p.resource, ...(o.chainTx !== undefined ? { chainTx: o.chainTx } : {}) });
+    const r = await verifyReceipt(x!.receipt, { url: p.resource, ...(o.chainTx !== undefined ? { chainTx: o.chainTx } : {}), ...(o.expectedSigner ? { expectedSigner: o.expectedSigner } : {}) });
     checks.push({ check: 'receipt', ok: r.verified, detail: r.verified ? undefined : r.reasons.join('; ') });
     const rp = decodeReceipt(x!.receipt)?.fields.payment ?? {};
     const same = rp.network === p.network && rp.asset === p.asset && rp.amount === p.amount && rp.payTo === p.payTo && (rp.transaction ?? null) === p.transaction;
@@ -91,7 +91,10 @@ export async function verifyProofBundle(b: unknown, o: { policy?: PayPolicy; cha
   // consistent: every check that ran passed. verified also needs signed evidence (a valid seller receipt): without one,
   // anyone could write a bundle that passes the format and rule checks
   const consistent = failed.length === 0;
-  const authenticated = checks.some((c) => c.check === 'receipt' && c.ok);
-  if (consistent && !authenticated) reasons.push('no_signed_evidence: the bundle has no valid seller receipt, so the payment itself is not proven');
+  // Anyone can sign a receipt with a key of their own: it is evidence only when its signer is the seller key you trust
+  const authenticated = checks.some((c) => c.check === 'receipt' && c.ok) && !!o.expectedSigner;
+  if (consistent && !authenticated) reasons.push(x!.receipt && !o.expectedSigner
+    ? 'receipt_signer_not_pinned: give the seller\'s receipt key (expectedSigner, CLI --signer) to treat the receipt as proof'
+    : 'no_signed_evidence: the bundle has no valid seller receipt, so the payment itself is not proven');
   return { verified: consistent && authenticated, consistent, checks, reasons, notChecked };
 }

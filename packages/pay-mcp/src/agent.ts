@@ -54,6 +54,8 @@ export interface AgentDeps {
   confirm: (message: string) => Promise<ConfirmAnswer>;
   now?: () => Date;
   maxRedirects?: number;
+  /** Deadline for one HTTP request to a seller, body included (default 120000 ms) */
+  requestTimeoutMs?: number;
   /** Read-only account reader for seller lock checks (getMultipleAccounts) */
   accounts?: AccountsFetcher;
   /** Networks settings (evmConfigFromEnv). Missing = Solana only: every Base (eip155) option is refused */
@@ -187,7 +189,8 @@ export function createAgent(d: AgentDeps) {
     for (let hop = 0; hop <= (d.maxRedirects ?? 3); hop++) {
       const dc = domainCheck(d.policy, url);
       if (!dc.ok) return { refused: hop === 0 ? dc.reason : `redirect_to_disallowed_domain: ${dc.reason}` };
-      const res = await d.fetch(url, { method: spec.method ?? 'GET', headers: { ...(spec.headers ?? {}), ...extraHeaders }, body: spec.body, redirect: 'manual' });
+      // One deadline for the whole request including its body (the spending lock is held meanwhile)
+      const res = await d.fetch(url, { method: spec.method ?? 'GET', headers: { ...(spec.headers ?? {}), ...extraHeaders }, body: spec.body, redirect: 'manual', signal: AbortSignal.timeout(d.requestTimeoutMs ?? 120_000) });
       if (!follow || !REDIRECTS.has(res.status)) return { res, finalUrl: url };
       const loc = res.headers.get('location');
       if (!loc) return { res, finalUrl: url };

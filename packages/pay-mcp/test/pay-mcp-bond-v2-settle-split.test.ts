@@ -24,13 +24,15 @@ function settledDeal(mint: string) {
   return raw;
 }
 
-function deps(sendResults: Array<string | Error>) {
+function deps(sendResults: Array<string | Error>, asParty = true) {
   const policy = policyFromEnv({ X402_ALLOWED_DOMAINS: 'seller.example' });
   const raw = settledDeal(policy.mints.USDC);
+  // 186: this wallet must be a party of the deal (buyer at offset 41)
+  const me = asParty ? new PublicKey(raw.subarray(41, 73)).toBase58() : key().toBase58();
   const sent: Uint8Array[] = [];
   const d = {
     policy, bond: bondPolicyFromEnv({ X402_BOND_SELLERS: key().toBase58(), X402_BOND_MAX_USD: '10' }), v2Program: PROGRAM, v2: { arbiters: [], allowShare: false },
-    signer: { address: key().toBase58(), signBytes: async () => new Uint8Array(64).fill(1) },
+    signer: { address: me, signBytes: async () => new Uint8Array(64).fill(1) },
     rpc: { latestBlockhash: async () => key().toBase58(), sendAndConfirm: async (tx: Uint8Array) => { sent.push(tx); const r = sendResults.shift(); if (r instanceof Error) throw r; return r ?? 'sig'; } },
     accounts: async () => [{ owner: PROGRAM, data: raw }], clock: async () => 2_000_000_000n,
     history: { add: () => {}, today: () => ({ count: 0, usd: 0, atomic: {} }) }, confirm: async () => true, fetch,
@@ -50,6 +52,12 @@ describe('bond_v2_settle sends the buyer claim apart from the seller claim (181 
     const r = await bondV2Settle(d, key().toBase58());
     expect(sent.length).toBe(2);
     expect(r).toMatchObject({ result: 'done', transaction: 'buyerTx', sellerClaim: 'failed' });
+  });
+  it('a deal this wallet is not a party to is refused (it would pay the fees) (186)', async () => {
+    const { d, sent } = deps(['x'], false);
+    const r = await bondV2Settle(d, key().toBase58());
+    expect(r.result).toBe('refused');
+    expect(sent.length).toBe(0);
   });
   it('a failing buyer transaction stops before the seller claim', async () => {
     const { d, sent } = deps([new Error('rpc down')]);

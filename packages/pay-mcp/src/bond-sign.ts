@@ -127,10 +127,15 @@ export function record(d: BondSignDeps, action: string, deal: string, e: Partial
   d.history.add({ at: (d.now?.() ?? new Date()).toISOString(), url: `bond:${action}:${deal}`, host: 'agent402-bond', network: d.policy.network, mint, signed: false, result: 'refused', ...e });
 }
 
-/** Daily cap of the deal's asset and the payment count, shared with x402 payments. */
-export function dailyCheck(d: BondSignDeps, a: BondAsset, amount: bigint): string[] {
+/** Daily cap of the deal's asset and the payment count, shared with x402 payments; with `recipient`, also the per-recipient daily caps. */
+export function dailyCheck(d: BondSignDeps, a: BondAsset, amount: bigint, recipient?: string): string[] {
   const t = d.history.today(d.now?.());
   const out: string[] = [];
+  if (recipient) {
+    const r = d.history.recipientToday(recipient, d.now?.());
+    if (a.symbol === 'USDC' && d.policy.maxUsdPerRecipientPerDay !== null && r.usd + toUsd(amount) > d.policy.maxUsdPerRecipientPerDay + 1e-9) out.push(`over_daily_recipient_usd_limit: ${r.usd} + ${toUsd(amount)} > ${d.policy.maxUsdPerRecipientPerDay} USD to ${recipient} (X402_MAX_USD_PER_RECIPIENT_PER_DAY)`);
+    if (a.symbol !== 'USDC' && d.policy.maxPreqPerRecipientPerDay !== null && r.preq + amount > d.policy.maxPreqPerRecipientPerDay) out.push(`over_daily_recipient_preq_limit: ${fmt(a, r.preq)} + ${fmt(a, amount)} > ${fmt(a, d.policy.maxPreqPerRecipientPerDay)} to ${recipient} (X402_MAX_PREQ_PER_RECIPIENT_PER_DAY_ATOMIC)`);
+  }
   if (t.count + 1 > d.policy.maxPaymentsPerDay) out.push(`daily payment count reached (${d.policy.maxPaymentsPerDay}, X402_MAX_PAYMENTS_PER_DAY)`);
   if (a.symbol === 'USDC') {
     if (t.usd + toUsd(amount) > d.policy.maxUsdPerDay + 1e-9) out.push(`daily USDC cap: ${t.usd} USD used + ${toUsd(amount)} USD > ${d.policy.maxUsdPerDay} USD (X402_MAX_USD_PER_DAY)`);
@@ -200,7 +205,7 @@ export async function bondOpen(d: BondSignDeps, txBase64: string) {
   if (t.deliverBy <= now) reasons.push('delivery deadline is in the past');
   else if (t.deliverBy - now > BigInt(Math.round(d.bond.maxDays * 86_400))) reasons.push(`delivery deadline is more than ${d.bond.maxDays} days away (X402_BOND_MAX_DAYS)`);
   if (t.price >= t.buyerDeposit) reasons.push(...balanceFitsDaily(d.policy, asset, t.price - t.buyerDeposit));
-  reasons.push(...dailyCheck(d, asset, t.buyerDeposit));
+  reasons.push(...dailyCheck(d, asset, t.buyerDeposit, seller));
   if (reasons.length) { record(d, 'open', deal, { amount: t.buyerDeposit.toString(), payTo: seller, reasons }, asset.mint); return { result: 'refused' as const, deal, reasons }; }
 
   const summary = `Open an Agent402 Bond deal with seller ${seller}: price ${fmt(asset, t.price)}, your deposit ${fmt(asset, t.buyerDeposit)} now, balance ${fmt(asset, t.price - t.buyerDeposit)} after you confirm receipt. Seller bond ${fmt(asset, t.sellerBond)}. Delivery by ${new Date(Number(t.deliverBy) * 1000).toISOString()}.`;
@@ -250,7 +255,7 @@ export async function bondConfirmAndPay(d: BondSignDeps, deal: string) {
   // instead of sending a confirm + pay that the program would reject (PayTooLate).
   else if (now > buyerDeadline({ ...a, buyerConfirm: now })) reasons.push('the balance can no longer be paid after confirming (the pay window after the seller\'s delivery mark has passed); nothing was signed');
   const balance = a.terms.price - a.terms.buyerDeposit;
-  reasons.push(...dailyCheck(d, asset, balance));
+  reasons.push(...dailyCheck(d, asset, balance, a.seller));
   if (reasons.length) { record(d, 'confirm_and_pay', deal, { amount: balance.toString(), payTo: a.seller, reasons }, asset.mint); return { result: 'refused' as const, deal, reasons }; }
 
   // Confirming transfers the whole price to the seller (the locked deposit and the balance), so the threshold is the price.

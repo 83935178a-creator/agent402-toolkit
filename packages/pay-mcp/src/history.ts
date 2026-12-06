@@ -61,8 +61,9 @@ export function jsonlHistory(path: string, mints: () => { USDC: string; PREQ: st
   return {
     add(e) {
       for (const k of FORBIDDEN_KEYS) if (k in (e as object)) throw new Error(`history: refusing to store field ${k}`);
-      mkdirSync(dirname(path), { recursive: true });
-      appendFileSync(path, JSON.stringify(e) + '\n');
+      // Owner-only (the history holds URLs, recipients, amounts and receipts); modes apply when the folder or file is created
+      mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+      appendFileSync(path, JSON.stringify(e) + '\n', { mode: 0o600 });
     },
     list(limit = 50) { return read().slice(-limit).reverse(); },
     today(now = new Date()) {

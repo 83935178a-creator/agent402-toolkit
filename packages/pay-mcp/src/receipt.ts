@@ -63,7 +63,8 @@ async function checkReceiptInner(token: string, e: ReceiptExpect): Promise<Recei
   r.request = obj(r.request); r.response = obj(r.response);
   const p = obj(r.payment) ?? {};
   for (const k of ['network', 'asset', 'amount', 'payTo'] as const) if (p[k] !== e.payment[k]) reasons.push(`receipt_payment_mismatch: ${k}`);
-  if (e.payment.transaction && p.transaction && p.transaction !== e.payment.transaction) reasons.push('receipt_payment_mismatch: transaction');
+  // When this client knows the settlement transaction, the receipt must name the same one (a receipt without it could be replayed)
+  if (e.payment.transaction && p.transaction !== e.payment.transaction) reasons.push('receipt_payment_mismatch: transaction');
   if ((r.request?.method ?? '').toUpperCase() !== e.method.toUpperCase()) reasons.push('receipt_request_mismatch: method');
   if (r.request?.path !== pathOf(e.url)) reasons.push('receipt_request_mismatch: path');
   const reqHash = e.requestBody ? await sha256Hex(new TextEncoder().encode(e.requestBody)) : null;
