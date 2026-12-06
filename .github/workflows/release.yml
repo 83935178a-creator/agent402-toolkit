@@ -7,9 +7,9 @@ name: Release
 # workflow's short-lived OIDC identity, and this publisher is limited to staging.
 
 on:
+  # only a pushed release-* tag starts a release (no manual runs from other branches)
   push:
     tags: ['release-*']
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -24,13 +24,13 @@ jobs:
     runs-on: ubuntu-latest
     environment: release
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
           registry-url: https://registry.npmjs.org
-      - run: npm install -g npm@latest # staged publishing needs npm 11.15.0 or later
+      - run: npm install -g npm@12.2.3 # fixed version (staged publishing needs npm 11.15.0 or later); update on purpose, not on each release
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
