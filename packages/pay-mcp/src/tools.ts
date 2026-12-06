@@ -133,12 +133,12 @@ export function formElicitationSupported(cap: unknown): boolean {
 
 export function createPayServer(d: PayServerDeps): McpServer {
   const server = new McpServer({ name: 'a402-pay', version: '0.21.0' }, d.mcpTasks ? taskServerOptions() : undefined);
-  const confirm = async (message: string): Promise<ConfirmAnswer> => {
+  const confirm = async (message: string, label = 'Approve this payment or deposit as described above'): Promise<ConfirmAnswer> => {
     if (!formElicitationSupported(server.server.getClientCapabilities()?.elicitation)) return 'unsupported';
     try {
       const r = await server.server.elicitInput({
         message,
-        requestedSchema: { type: 'object', properties: { confirm: { type: 'boolean', title: 'Approve', description: 'Approve this payment or deposit as described above' } }, required: ['confirm'] },
+        requestedSchema: { type: 'object', properties: { confirm: { type: 'boolean', title: 'Approve', description: label } }, required: ['confirm'] },
       });
       return r.action === 'accept' && (r.content as { confirm?: boolean } | undefined)?.confirm === true ? 'accept' : 'decline';
     } catch {
@@ -174,7 +174,7 @@ export function createPayServer(d: PayServerDeps): McpServer {
     server.tool(
       'x402_trust',
       'Add a seller to the allowlists after the human approves it. Reads the URL\'s 402 without paying, shows the host, the recipient (payTo) and the price to the human (MCP elicitation) and, only on an explicit yes, adds the host to the allowed domains and the recipient to the trusted recipients, saved in a local file so it survives a restart. Never changes a limit and never pays. A client that cannot ask the human gets "refused" with the settings to add by hand. Undo with x402_untrust.',
-      { url: req.url, method: req.method, headers: req.headers, body: req.body },
+      { url: z.string().url().max(2048).describe('https URL of the paid API endpoint to trust. It does not need to be allowed yet: x402_trust reads its 402 with one GET (no payment, no redirects, public hosts only).') },
       async (a) => { const r = await trustSeller({ ...d, confirm, trust: store }, a); return out(r, !['trusted', 'already_trusted'].includes(r.result)); },
     );
     server.tool(

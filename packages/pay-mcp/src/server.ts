@@ -162,8 +162,9 @@ if (cmd === 'init') {
   const history = jsonlHistory(process.env.X402_HISTORY_PATH ?? DEFAULT_HISTORY, () => policy.mints);
   // Sellers trusted with x402_trust (human-confirmed) are added to the allowlists; X402_TRUST_FILE=off turns this off
   const envAllow = { domains: [...policy.allowedDomains], payTo: [...policy.trustedPayTo] };
-  const trustPath = process.env.X402_TRUST_FILE ?? join(homedir(), '.agent402', 'trusted.json');
-  const trust = trustPath === 'off' ? undefined : fileTrustStore(trustPath);
+  const trustIn = (process.env.X402_TRUST_FILE ?? '').trim();
+  const trustPath = trustIn || join(homedir(), '.agent402', 'trusted.json');
+  const trust = trustIn.toLowerCase() === 'off' ? undefined : fileTrustStore(trustPath);
   if (trust) { const n = applyTrust(policy, trust); if (n) console.error(`[a402-pay] ${n} seller(s) trusted with x402_trust (${trustPath})`); }
   const rpc = process.env.X402_RPC_URL ?? (policy.network.includes('EtWTRAB') ? 'https://api.devnet.solana.com' : 'https://api.mainnet-beta.solana.com');
   await createPayServer({ policy, trust, envAllow, wallet, history, fetch, accounts: rpcAccounts(rpc), clock: rpcClock(rpc), bondPolicy: bondPolicyFromEnv(process.env), bondRpc: bondRpc(rpc),

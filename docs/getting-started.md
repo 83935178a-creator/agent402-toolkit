@@ -104,7 +104,7 @@ To find APIs, use an x402 directory such as [x402scan](https://www.x402scan.com)
 
 `amount` is in the token's smallest unit: USDC has 6 decimals, so `50000` is 0.05 USDC. You do not need to read this yourself; `x402_quote` shows it as `"amountDisplay": "0.05 USDC"`.
 
-**What do I need?** A wallet file on your machine (`init` above) holding a little USDC for the price (no SOL for per-request payments; about 0.01 SOL for bonded jobs), plus three settings: the API host in `X402_ALLOWED_DOMAINS`, its `payTo` address in `X402_TRUSTED_PAY_TO`, and your limits (`X402_MAX_USD`, `X402_MAX_USD_PER_DAY`; 0.05 and 1 USDC when unset). Without the domain and the recipient every payment is refused.
+**What do I need?** A wallet file on your machine (`init` above) holding a little USDC for the price (no SOL for per-request payments; about 0.01 SOL for bonded jobs), plus three settings: the API host in `X402_ALLOWED_DOMAINS`, its `payTo` address in `X402_TRUSTED_PAY_TO`, and your limits (`X402_MAX_USD`, `X402_MAX_USD_PER_DAY`; 0.05 and 1 USDC when unset). Without the domain and the recipient every payment is refused. Instead of setting the two allowlists by hand, you can approve a seller from inside the agent with `x402_trust` (your client must support MCP elicitation).
 
 **In what order?**
 
