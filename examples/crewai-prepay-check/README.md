@@ -77,6 +77,7 @@ decoded) and the agent says it will not pay.
 ## Versions used to run this example
 
 - Python 3.12.3, crewai 1.15.50 (see `requirements.txt`)
-- Node v24.22.1, `@agent402-dev/pay-server` 0.15.0 (fetched by `npx`)
+- Node v24.22.1, `@agent402-dev/pay-server` 0.15.6 (exact version in `tool.py`, fetched by `npx`; the CLI gets only the environment npx needs)
+- The tool checks only the origin given on the command line (scheme, host and port)
 - Model: see the pull request description for the model the runs were
   made with.

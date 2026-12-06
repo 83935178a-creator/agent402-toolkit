@@ -1,5 +1,6 @@
 // Job store in one JSON file (survives restarts, so delivery can still be marked). One process per file.
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { BondJob, BondJobStore } from '@agent402-dev/pay-server/bond';
 
@@ -11,9 +12,12 @@ export function fileBondStore(path: string): BondJobStore {
     return jobs;
   };
   const save = () => {
-    mkdirSync(dirname(path), { recursive: true });
-    const tmp = `${path}.tmp`;
-    writeFileSync(tmp, JSON.stringify({ version: 1, jobs: load() }, null, 1), { mode: 0o600 });
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    // Unpredictable name, created exclusively ('wx' fails if anything, including a symlink, is already there),
+    // owner-only, flushed, then renamed over the store in one step
+    const tmp = `${path}.${randomBytes(8).toString('hex')}.tmp`;
+    const fd = openSync(tmp, 'wx', 0o600);
+    try { writeSync(fd, JSON.stringify({ version: 1, jobs: load() }, null, 1)); fsyncSync(fd); } finally { closeSync(fd); }
     renameSync(tmp, path);
   };
   return {

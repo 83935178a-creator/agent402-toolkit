@@ -32,8 +32,14 @@ export const check402Tool = createTool({
     method: z.enum(['GET', 'POST']).optional().describe('HTTP method (default GET).'),
     body: z.string().optional().describe('Optional JSON request body for POST endpoints.'),
   }),
-  execute: async ({ url, method, body }) =>
-    runCheck402({ url, method, body }, { allowLocal, allowHosts: [targetHost] }),
+  // Bound to the origin the operator gave (scheme, host and port): text from a seller's answer cannot move the check
+  // to another host or to another service on the same machine
+  execute: async ({ url, method, body }) => {
+    let origin: string;
+    try { origin = new URL(url).origin; } catch { return { error: 'invalid URL', fixes: null }; }
+    if (origin !== parsedTarget.origin) return { error: `only ${parsedTarget.origin} may be checked (the URL given on the command line)`, fixes: null };
+    return runCheck402({ url, method, body }, { allowLocal, allowHosts: [targetHost] });
+  },
 });
 
 type ProviderModel = `${string}/${string}`;

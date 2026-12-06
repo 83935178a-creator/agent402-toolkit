@@ -44,7 +44,7 @@ def main() -> int:
             "you do. One request without a payment header is all the "
             "check sends; nothing is signed or paid."
         ),
-        tools=[PrepayCheckTool()],
+        tools=[PrepayCheckTool(allowed_url=url)],
         llm=MODEL,
         verbose=True,
     )

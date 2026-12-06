@@ -1,6 +1,6 @@
 {
   "name": "@agent402-dev/bond-seller-mcp",
-  "version": "0.5.5",
+  "version": "0.5.6",
   "mcpName": "io.github.agent402-dev/bond-seller-mcp",
   "private": true,
   "description": "MCP server that lets an AI agent sell jobs backed by Agent402 Bond on Solana: quote, prepare deals, do the work, mark delivery, settle.",

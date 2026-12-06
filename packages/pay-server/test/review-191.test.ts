@@ -6,6 +6,10 @@ import * as client from '@agent402-dev/bond-client/v2';
 import { outputHashV2 } from '@agent402-dev/bond-client/job-v2';
 import { createBondSellerV2 } from '@agent402-dev/pay-server/bond-v2';
 import { memoryBondStore } from '@agent402-dev/pay-server/bond';
+import { mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileBondStore } from '@agent402-dev/bond-seller-mcp/file-store';
 
 const key = () => Keypair.generate().publicKey;
 const USDC = new PublicKey('EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v');
@@ -50,5 +54,21 @@ describe('191 seller: marked deal recovered, terms from the prepared open', () =
     expect(r.delivery.result).toBe('RESULT');
     expect(sends).toBe(0);
     await expect(seller.markDelivered(key().toBase58(), 'ok', 'OTHER')).rejects.toThrow();
+  });
+});
+
+
+describe('191 bond-seller-mcp file store', () => {
+  it('does not follow a pre-created <store>.tmp symlink and leaves no temporary file', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'a402-store-'));
+    const victim = join(dir, 'victim.txt');
+    writeFileSync(victim, 'keep');
+    const path = join(dir, 'jobs.json');
+    try { symlinkSync(victim, `${path}.tmp`); } catch { /* symlinks not allowed here (Windows without rights): the name is random anyway */ }
+    const s = fileBondStore(path);
+    await s.put({ deal: 'D1', buyer: 'B', nonce: '1', preparedAt: 'x', terms: {} as never });
+    expect(readFileSync(victim, 'utf8')).toBe('keep');
+    expect(JSON.parse(readFileSync(path, 'utf8')).jobs.D1.deal).toBe('D1');
+    expect(readdirSync(dir).filter((f) => f.endsWith('.tmp') && f !== 'jobs.json.tmp')).toEqual([]);
   });
 });
