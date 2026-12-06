@@ -8,7 +8,7 @@ import {
   type JobOpenV2, type JobQuoteV2, termsMatchQuoteV2, toBase64, toHex,
 } from '@agent402-dev/bond-client/job-v2';
 import { askHuman, balanceFitsDaily, bondAsset, type BondAsset, type BondSignDeps, dailyCheck, fmt, priceCapCheck, record } from './bond-sign.js';
-import { assemble, ataOf, compileMessage, type Ix, parseTx, txId } from './bond-tx.js';
+import { assemble, ataOf, compileMessage, createAtaIdempotentIx, type Ix, parseTx, txId } from './bond-tx.js';
 import {
   acceptIxV2, acceptOpenUntil, claimIxV2, type DealRefV2, type DealV2, decodeDealV2, decodeOpenDataV2, dealPdaV2, openIxV2, settleIxV2, timeOutcomeV2,
 } from './bond-v2-tx.js';
@@ -103,6 +103,7 @@ async function fetchQuote(d: BondV2Deps, url: string): Promise<{ quote: JobQuote
 }
 
 const show = (a: BondAsset, v: bigint) => fmt(a, v);
+const PAYOUT_NOT_ATA = 'the seller payout account is not the seller\'s associated token account (an account the seller could close would block your acceptance)';
 
 /** bond_v2_quote: the seller's v2 terms and whether they pass this wallet's rules. Never signs. */
 export async function bondV2Quote(d: BondV2Deps, url: string) {
@@ -112,6 +113,7 @@ export async function bondV2Quote(d: BondV2Deps, url: string) {
   const reasons = evaluateV2(d, quote);
   const ba = bondAsset(d.policy, d.bond, quote.mint);
   const a = 'asset' in ba ? ba.asset : null;
+  if (a && quote.sellerPayout !== await ataOf(quote.seller, a.mint, a.tokenProgram)) reasons.push(PAYOUT_NOT_ATA);
   const amt = (v: string) => (a ? show(a, BigInt(v)) : `${v} (smallest units)`);
   return {
     result: reasons.length ? 'refused' as const : 'ok' as const,
@@ -136,6 +138,9 @@ export async function bondV2Start(d: BondV2Deps, url: string, input: string) {
   const pre = evaluateV2(d, quote);
   if (pre.length) return refused(pre);
   const a = (bondAsset(d.policy, d.bond, quote.mint) as { asset: BondAsset }).asset;
+  // Acceptance pays the balance to the recorded seller payout account and fails if that account no longer exists.
+  // Only the seller's associated token account can be recreated by the buyer at accept time, so only that one is accepted.
+  if (quote.sellerPayout !== await ataOf(quote.seller, a.mint, a.tokenProgram)) return refused([PAYOUT_NOT_ATA]);
 
   const { status, body } = await getJson(d, join(url, '/open'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ buyer: me, input }) });
   if (status !== 200) return refused([`open: HTTP ${status} ${(body as { error?: string })?.error ?? ''}`.trim()]);
@@ -280,14 +285,17 @@ export async function bondV2Accept(d: BondV2Deps, url: string, deal: string) {
   if (h) return { ...h, deal };
   const ref: DealRefV2 = { program: d.v2Program, seller: st.seller, buyer: st.buyer, nonce: st.nonce, mint: a.mint, tokenProgram: a.tokenProgram };
   const ix = await acceptIxV2(ref, await ataOf(st.buyer, a.mint, a.tokenProgram), st.sellerPayout);
-  const tx = await signAndSend(d, [ix]);
+  // If the seller closed its associated token account, recreate it in the same transaction (this wallet pays its rent)
+  const canonical = st.sellerPayout === await ataOf(st.seller, a.mint, a.tokenProgram);
+  const tx = await signAndSend(d, canonical ? [await createAtaIdempotentIx(st.buyer, st.seller, a.mint, a.tokenProgram), ix] : [ix]);
   try {
     const id = await tx.send();
     record(d, 'v2-accept', deal, { amount: balance.toString(), payTo: st.seller, signed: true, result: 'paid', settlementTx: id }, a.mint);
     return { result: 'accepted' as const, deal, transaction: id, balancePaid: show(a, balance), next: 'Anyone can now claim the seller share; bond_v2_settle does it and closes the deal.' };
   } catch (e) {
     record(d, 'v2-accept', deal, { amount: balance.toString(), payTo: st.seller, signed: true, result: 'failed', reasons: [(e as Error).message] }, a.mint);
-    return { result: 'failed' as const, deal, transaction: tx.id, reasons: [(e as Error).message] };
+    const hint = canonical ? [] : ['the seller payout account was changed to one that is not its associated token account; if the seller closed it, acceptance cannot go through: after the review window bond_v2_settle closes the deal as Unconfirmed (you pay no balance and get back your deposit minus the agreed seller share)'];
+    return { result: 'failed' as const, deal, transaction: tx.id, reasons: [(e as Error).message, ...hint] };
   }
 }
 

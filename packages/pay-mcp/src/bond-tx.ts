@@ -178,3 +178,16 @@ export function assemble(message: Uint8Array, signatures: Uint8Array[]): Uint8Ar
 
 /** The transaction id is the first signature (base58). */
 export const txId = (sig: Uint8Array) => b58.dec.decode(sig);
+
+/** Creates `owner`'s associated token account if it is missing (no-op if it exists). Anyone can pay for it. */
+export async function createAtaIdempotentIx(payer: string, owner: string, mint: string, tokenProgram = TOKEN_PROGRAM): Promise<Ix> {
+  return {
+    programId: ATA_PROGRAM,
+    keys: [
+      { pubkey: payer, isSigner: true, isWritable: true }, { pubkey: await ataOf(owner, mint, tokenProgram), isSigner: false, isWritable: true },
+      { pubkey: owner, isSigner: false, isWritable: false }, { pubkey: mint, isSigner: false, isWritable: false },
+      { pubkey: SYSTEM_PROGRAM, isSigner: false, isWritable: false }, { pubkey: tokenProgram, isSigner: false, isWritable: false },
+    ],
+    data: Uint8Array.of(1),
+  };
+}

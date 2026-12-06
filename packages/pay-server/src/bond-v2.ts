@@ -2,7 +2,7 @@
 // Quote, prepare `open` (job hash bound to the buyer's exact input), work, mark delivery with the output hash, sign the
 // output hash for the buyer, and settle/claim. Same store, JobPending/JobFailed and timer model as the v1 seller.
 // This module never takes or stores a private key: you pass a signer that can sign transactions and raw messages.
-import { PublicKey, Transaction, type TransactionInstruction } from '@solana/web3.js';
+import { PublicKey, Transaction, TransactionInstruction } from '@solana/web3.js';
 import * as v2 from '@agent402-dev/bond-client/v2';
 import {
   JOB_MAX_INPUT_V2, JOB_PROTOCOL_V2, type JobDeliveryV2, type JobOpenV2, type JobQuoteV2, type JobStatusV2, type JobTermsV2,
@@ -82,6 +82,16 @@ export function createBondSellerV2(cfg: BondSellerV2Config) {
   const ATA_PROGRAM = new PublicKey('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL');
   const ata = (owner: PublicKey) => PublicKey.findProgramAddressSync([owner.toBuffer(), tokenProgram.toBuffer(), mint.toBuffer()], ATA_PROGRAM)[0];
   const sellerPayout = cfg.sellerPayout ?? ata(seller);
+  const SYSTEM_PROGRAM = new PublicKey('11111111111111111111111111111111');
+  const createAtaIdempotent = (owner: PublicKey): TransactionInstruction => new TransactionInstruction({
+    programId: ATA_PROGRAM,
+    keys: [
+      { pubkey: seller, isSigner: true, isWritable: true }, { pubkey: ata(owner), isSigner: false, isWritable: true },
+      { pubkey: owner, isSigner: false, isWritable: false }, { pubkey: mint, isSigner: false, isWritable: false },
+      { pubkey: SYSTEM_PROGRAM, isSigner: false, isWritable: false }, { pubkey: tokenProgram, isSigner: false, isWritable: false },
+    ],
+    data: Buffer.from([1]),
+  });
   const sellerToken = cfg.sellerToken ?? ata(seller);
   const t = { sellerShareBps: 0, arbiter: null, arbiterWindow: 0n, ...cfg.terms };
 
@@ -246,8 +256,21 @@ export function createBondSellerV2(cfg: BondSellerV2Config) {
         if (!d) { await store.put({ ...j, settleTx: txs[txs.length - 1] }); return { tx: txs[txs.length - 1], outcome, txs, failed }; }
       }
       const vault = await vaultAmount(deal);
-      for (const ix of v2.claimsV2(r, d, vault)) {
-        try { txs.push(await send([ix])); } catch (e) { failed.push((e as Error).message.slice(0, 300)); }
+      const dd = d;
+      for (const ix of v2.claimsV2(r, dd, vault)) {
+        try { txs.push(await send([ix])); } catch (e) {
+          // A party may have closed its payout account. If it is that party's associated token account, recreate it
+          // (this wallet pays its rent) so the claim, and with it the release of the deal and vault rent, can go through.
+          const owner = [dd.buyer, dd.seller].find((o) => {
+            const pay = o.equals(dd.buyer) ? dd.buyerPayout : dd.sellerPayout;
+            return pay.equals(ata(o)) && ix.keys.some((k) => k.pubkey.equals(pay));
+          });
+          let retried = false;
+          if (owner) {
+            try { txs.push(await send([createAtaIdempotent(owner), ix])); retried = true; } catch { /* report the first error */ }
+          }
+          if (!retried) failed.push((e as Error).message.slice(0, 300));
+        }
       }
       if (!txs.length && failed.length) throw new Error(`claims failed: ${failed.join(' | ')}`);
       if (!txs.length) return { tx: null, outcome, txs, failed };
