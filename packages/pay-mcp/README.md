@@ -65,6 +65,7 @@ A refused `x402_fetch` or `x402_quote` result carries `reasons`. Each reason sta
 | `no_option_passes_policy` | no payment option in the 402 passes every rule; the per-option reasons follow |
 | `unsupported_scheme` | the option's scheme is not `exact` |
 | `wrong_network` | the option is for a network this server does not pay on |
+| `network_not_allowed` | the option is on a network left out of `X402_ALLOWED_NETWORKS` (for example Solana when only `base` is listed) |
 | `asset_not_allowed` | the asset is not in `X402_ALLOWED_ASSETS`, or is an unknown token |
 | `unsupported_transfer_method` | Base option that does not use EIP-3009 |
 | `unsupported_splits` | Solana option with `extra.splits` (several recipients); this client pays the full amount to `payTo` only, so it stops before signing |
@@ -105,6 +106,7 @@ Some reasons come with another result:
 | Code | Result | Meaning |
 |---|---|---|
 | `network_error_after_signing` | `unknown` | the request failed after a payment was signed; it may have settled, so check the seller or the chain before paying for the same request again |
+| `error_after_payment_response` | `unknown` | an error happened while reading the answer to a signed payment; it is recorded and counts toward the caps; check the seller or the chain before paying for the same request again |
 
 ## Base (EVM) per-request payments (off by default)
 
@@ -231,7 +233,7 @@ Node 20+. Without `X402_ALLOWED_DOMAINS` and `X402_TRUSTED_PAY_TO` every payment
 | `bond_v2_reject` | Bond v2: record that you will not accept, with a reason code (default `other`). Signs nothing; after the review window `bond_v2_settle` returns your deposit |
 | `bond_v2_settle` | Bond v2: settle once the outcome is fixed and claim both shares to the recorded payout accounts (network fee only). Your share goes in one transaction and the seller's in a second, so a seller claim that fails (for example a closed payout account) does not hold up yours |
 
-Proof bundle (command line only, read only): `npx -y @agent402-dev/pay-mcp verify-proof --bundle proof.json [--rules-from-env]` checks a payment proof bundle from `@agent402-dev/pay-mcp/proof-bundle` (hash of the spending rules, 402 pre-check, payment, seller receipt; the payment on chain through the receipt). It signs nothing.
+Proof bundle (command line only, read only): `npx -y @agent402-dev/pay-mcp verify-proof --bundle proof.json [--rules-from-env]` checks a payment proof bundle from `@agent402-dev/pay-mcp/proof-bundle` (hash of the spending rules, 402 pre-check, payment, seller receipt; the payment on chain through the receipt). `verified` is true only with a valid seller receipt; without one the result is at most `consistent`. It signs nothing.
 
 The log never stores keys or signed payment payloads.
 

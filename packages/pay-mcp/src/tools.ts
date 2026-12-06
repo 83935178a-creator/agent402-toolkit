@@ -1,5 +1,6 @@
 // @agent402-dev/pay-mcp's tools: x402_fetch, x402_quote, wallet_status, payment_history, spending_report, verify_receipt, and Agent402 Bond: bond_deal_status (read-only), bond_open, bond_confirm_and_pay, bond_settle, bond_find_sellers (read-only), the Bond Job Protocol: bond_job_quote (read-only), bond_job_start, bond_job_result, and Bond v2 (when a v2 program is configured): bond_v2_quote (read-only), bond_v2_start, bond_v2_result, bond_v2_accept, bond_v2_job_status (read-only), bond_v2_reject (no signing), bond_v2_settle
 import { allowanceWarning, type TokenAllowance } from './delegation.js';
+import { readCappedText } from './read-capped.js';
 import { z } from 'zod';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { createAgent, type ConfirmAnswer } from './agent.js';
@@ -125,7 +126,7 @@ export function formElicitationSupported(cap: unknown): boolean {
 }
 
 export function createPayServer(d: PayServerDeps): McpServer {
-  const server = new McpServer({ name: 'a402-pay', version: '0.20.0' }, d.mcpTasks ? taskServerOptions() : undefined);
+  const server = new McpServer({ name: 'a402-pay', version: '0.20.1' }, d.mcpTasks ? taskServerOptions() : undefined);
   const confirm = async (message: string): Promise<ConfirmAnswer> => {
     if (!formElicitationSupported(server.server.getClientCapabilities()?.elicitation)) return 'unsupported';
     try {
@@ -260,7 +261,7 @@ export function createPayServer(d: PayServerDeps): McpServer {
         if (u.protocol !== 'https:') return out({ result: 'refused', reasons: ['sellerUrl must be https'] }, true);
         try {
           const r = await d.fetch(`${u.origin}/`, { headers: { accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(15_000) });
-          const j = (await r.json()) as { x402?: { receiptSigner?: unknown } };
+          const j = JSON.parse(await readCappedText(r, 65_536)) as { x402?: { receiptSigner?: unknown } };
           sellerPublishedSigner = typeof j?.x402?.receiptSigner === 'string' ? j.x402.receiptSigner : null;
         } catch { return out({ result: 'refused', reasons: [`could not read ${u.origin}/ (GET, JSON)`] }, true); }
       }

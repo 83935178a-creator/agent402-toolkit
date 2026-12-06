@@ -54,7 +54,8 @@ export type ProofBundle = Awaited<ReturnType<typeof buildProofBundle>>;
 export interface Check { check: string; ok: boolean; detail?: string }
 
 /**
- * Checks a bundle. Always: format and, when present, the receipt signature and that the receipt's payment fields equal the
+ * Checks a bundle. verified is true only when every check passed and the bundle carries a valid seller receipt
+ * (consistent = every check that ran passed, with or without a receipt). Always: format and, when present, the receipt signature and that the receipt's payment fields equal the
  * bundle's. With `policy`: the policy hash, and that the resource host and recipient were allowed by it. With `chainTx`
  * (null = not found): that the recipient received the amount in that transaction.
  */
@@ -65,7 +66,7 @@ export async function verifyProofBundle(b: unknown, o: { policy?: PayPolicy; cha
   const formatOk = !!x && typeof x === 'object' && x.v === 1 && x.kind === PROOF_KIND && typeof x.policyHash === 'string' && !!x.payment
     && typeof x.payment.payTo === 'string' && typeof x.payment.amount === 'string' && typeof x.payment.resource === 'string';
   checks.push({ check: 'format', ok: formatOk });
-  if (!formatOk) return { verified: false, checks, reasons: ['format'], notChecked };
+  if (!formatOk) return { verified: false, consistent: false, checks, reasons: ['format'], notChecked };
   const p = x!.payment!;
   if (o.policy) {
     const h = await policyHash(o.policy);
@@ -86,5 +87,11 @@ export async function verifyProofBundle(b: unknown, o: { policy?: PayPolicy; cha
     if (o.chainTx !== undefined) notChecked.push('the payment on chain (checked through the receipt only)');
   }
   const failed = checks.filter((c) => !c.ok);
-  return { verified: failed.length === 0, checks, reasons: failed.map((c) => `${c.check}${c.detail ? `: ${c.detail}` : ''}`), notChecked };
+  const reasons = failed.map((c) => `${c.check}${c.detail ? `: ${c.detail}` : ''}`);
+  // consistent: every check that ran passed. verified also needs signed evidence (a valid seller receipt): without one,
+  // anyone could write a bundle that passes the format and rule checks
+  const consistent = failed.length === 0;
+  const authenticated = checks.some((c) => c.check === 'receipt' && c.ok);
+  if (consistent && !authenticated) reasons.push('no_signed_evidence: the bundle has no valid seller receipt, so the payment itself is not proven');
+  return { verified: consistent && authenticated, consistent, checks, reasons, notChecked };
 }

@@ -6,15 +6,16 @@ import { BOND_PROGRAM, bondDealStatus } from './bond.js';
 import { balanceFitsDaily, bondAsset, bondOpen, type BondSignDeps, fmt, priceCapCheck } from './bond-sign.js';
 import { dealPda, decodeOpenData, parseTx } from './bond-tx.js';
 import { domainCheck } from './policy.js';
+import { readCappedText } from './read-capped.js';
 
 export interface BondJobDeps extends BondSignDeps { fetch: typeof fetch }
 
 const join = (base: string, p: string) => base.replace(/\/+$/, '') + p;
 
 async function getJson(d: BondJobDeps, url: string, init?: RequestInit, ms = 30_000): Promise<{ status: number; body: unknown }> {
-  const r = await d.fetch(url, { ...init, signal: AbortSignal.timeout(ms) });
-  const text = await r.text();
-  if (text.length > 1_000_000) throw new Error('response too large');
+  // redirect: 'error' — the seller URL passed the domain allowlist; a redirect could send the request (and its body) elsewhere
+  const r = await d.fetch(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(ms) });
+  const text = await readCappedText(r, 1_000_000);
   let body: unknown;
   try { body = JSON.parse(text); } catch { body = { error: 'response is not JSON' }; }
   return { status: r.status, body };

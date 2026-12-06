@@ -13,6 +13,7 @@ import {
   acceptIxV2, acceptOpenUntil, claimIxV2, type DealRefV2, type DealV2, decodeDealV2, decodeOpenDataV2, dealPdaV2, openIxV2, settleIxV2, timeOutcomeV2,
 } from './bond-v2-tx.js';
 import { domainCheck } from './policy.js';
+import { readCappedText } from './read-capped.js';
 
 /** The deployed v2 program. null until mainnet deploy, verification and authority removal (spec 9, 11). */
 export const BOND_V2_PROGRAM: string | null = 'Dpvdw53zwFbNhNp4KiTBXS1SNge467M8frtHn2Gr36Ev';
@@ -56,9 +57,9 @@ export interface BondV2Deps extends BondSignDeps { fetch: typeof fetch; v2Progra
 
 const join = (base: string, p: string) => base.replace(/\/+$/, '') + p;
 async function getJson(d: BondV2Deps, url: string, init?: RequestInit, ms = 30_000): Promise<{ status: number; body: unknown }> {
-  const r = await d.fetch(url, { ...init, signal: AbortSignal.timeout(ms) });
-  const text = await r.text();
-  if (text.length > 1_000_000) throw new Error('response too large');
+  // redirect: 'error' — the seller URL passed the domain allowlist; a redirect could send the request (and its body) elsewhere
+  const r = await d.fetch(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(ms) });
+  const text = await readCappedText(r, 1_000_000);
   try { return { status: r.status, body: JSON.parse(text) }; } catch { return { status: r.status, body: { error: 'response is not JSON' } }; }
 }
 const refused = (reasons: string[]) => ({ result: 'refused' as const, reasons });
@@ -274,7 +275,8 @@ export async function bondV2Accept(d: BondV2Deps, url: string, deal: string) {
   const balance = st.price - st.buyerDeposit;
   const reasons = dailyCheck(d, a, balance);
   if (reasons.length) { record(d, 'v2-accept', deal, { amount: balance.toString(), payTo: st.seller, reasons }, a.mint); return refused(reasons); }
-  const h = await askHuman(d, a, balance, `Accept the work for Agent402 Bond v2 deal ${deal} and pay the balance ${show(a, balance)} to seller ${st.seller}. The seller also gets its bond back and your deposit ${show(a, st.buyerDeposit)}.`);
+  // The confirmation threshold is compared with the full price: accepting releases the balance and the locked deposit to the seller
+  const h = await askHuman(d, a, st.price, `Accept the work for Agent402 Bond v2 deal ${deal} and pay the balance ${show(a, balance)} to seller ${st.seller}. The seller also gets its bond back and your deposit ${show(a, st.buyerDeposit)}.`);
   if (h) return { ...h, deal };
   const ref: DealRefV2 = { program: d.v2Program, seller: st.seller, buyer: st.buyer, nonce: st.nonce, mint: a.mint, tokenProgram: a.tokenProgram };
   const ix = await acceptIxV2(ref, await ataOf(st.buyer, a.mint, a.tokenProgram), st.sellerPayout);

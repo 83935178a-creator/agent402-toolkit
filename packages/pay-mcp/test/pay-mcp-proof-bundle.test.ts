@@ -42,9 +42,11 @@ describe('proof bundle', () => {
     expect((await verifyProofBundle({ ...b, kind: 'x' })).checks).toEqual([{ check: 'format', ok: false }]);
     await expect(buildProofBundle({ policy, payment: { ...payment, amount: '0.05' } })).rejects.toThrow(/integer/);
   });
-  it('without a receipt or policy it says what was not checked', async () => {
+  it('without a receipt it is consistent but not verified, and says what was not checked', async () => {
     const v = await verifyProofBundle(await buildProofBundle({ policy, payment }), { chainTx: chain(50000) });
-    expect(v.verified).toBe(true);
+    expect(v.verified).toBe(false);
+    expect(v.consistent).toBe(true);
+    expect(v.reasons.join(' ')).toMatch(/no_signed_evidence/);
     expect(v.notChecked.join(' ')).toMatch(/spending rules.*receipt.*on chain/);
   });
 });

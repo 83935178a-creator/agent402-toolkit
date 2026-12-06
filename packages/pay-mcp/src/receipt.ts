@@ -28,7 +28,14 @@ const b64urlDecode = (s: string) => new Uint8Array(Buffer.from(s, 'base64url'));
 const sha256Hex = async (d: ArrayBuffer | Uint8Array) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', d as BufferSource)), (b) => b.toString(16).padStart(2, '0')).join('');
 const pathOf = (u: string) => { try { const x = new URL(u); return `${x.pathname}${x.search}`; } catch { return u; } };
 
+/** Never throws: any unexpected error while reading a receipt is reported as receipt_check_error (the caller records the payment first either way) */
 export async function checkReceipt(token: string, e: ReceiptExpect): Promise<ReceiptCheck> {
+  try { return await checkReceiptInner(token, e); } catch (err) {
+    return { signer: null, verified: false, reasons: [`receipt_check_error: ${(err instanceof Error ? err.message : String(err)).slice(0, 120)}`], token: typeof token === 'string' ? token.slice(0, 8_000) : '' };
+  }
+}
+
+async function checkReceiptInner(token: string, e: ReceiptExpect): Promise<ReceiptCheck> {
   const fail = (signer: string | null, reasons: string[]): ReceiptCheck => ({ signer, verified: false, reasons, token });
   const parts = token.split('.');
   if (parts.length !== 2 || token.length > 8_000) return fail(null, ['receipt_malformed']);
@@ -38,6 +45,8 @@ export async function checkReceipt(token: string, e: ReceiptExpect): Promise<Rec
     bytes = b64urlDecode(parts[0]);
     r = JSON.parse(new TextDecoder().decode(bytes));
   } catch { return fail(null, ['receipt_malformed']); }
+  // JSON.parse can return null, a number, a string or an array: anything but a plain object is malformed
+  if (r === null || typeof r !== 'object' || Array.isArray(r)) return fail(null, ['receipt_malformed']);
   const signer = typeof r.signer === 'string' ? r.signer : null;
   if (r.v !== 1 || r.kind !== 'agent402.x402-receipt' || !signer) return fail(signer, ['receipt_unknown_format']);
   // Absent alg = Ed25519 (all receipts so far). Any other value is refused by name, never checked as Ed25519
@@ -50,7 +59,9 @@ export async function checkReceipt(token: string, e: ReceiptExpect): Promise<Rec
   } catch { sigOk = false; }
   const reasons: string[] = [];
   if (!sigOk) reasons.push('receipt_bad_signature');
-  const p = r.payment ?? {};
+  const obj = <T,>(v: T | undefined): T | undefined => (v !== null && typeof v === 'object' && !Array.isArray(v) ? v : undefined);
+  r.request = obj(r.request); r.response = obj(r.response);
+  const p = obj(r.payment) ?? {};
   for (const k of ['network', 'asset', 'amount', 'payTo'] as const) if (p[k] !== e.payment[k]) reasons.push(`receipt_payment_mismatch: ${k}`);
   if (e.payment.transaction && p.transaction && p.transaction !== e.payment.transaction) reasons.push('receipt_payment_mismatch: transaction');
   if ((r.request?.method ?? '').toUpperCase() !== e.method.toUpperCase()) reasons.push('receipt_request_mismatch: method');

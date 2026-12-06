@@ -90,7 +90,7 @@ The buyer sees the work before deciding to confirm. A deal that is never confirm
 - The key file and the job store (including buyers' requests and your results) stay on your machine.
 
 ## Use a small, dedicated wallet
-Keep only the SOL for fees and deal rent (about 0.005 SOL per open deal, returned when it closes) and the USDC for the bonds of the deals you allow at once. Never point this at a wallet that holds other funds.
+Keep only the SOL for fees and deal rent (about 0.005 SOL per open deal, returned only when it closes; a deal stays open while a buyer payout account that is owed tokens is closed or frozen, so count settled-but-open deals in your SOL budget) and the USDC for the bonds of the deals you allow at once. Never point this at a wallet that holds other funds.
 
 ## What it does not do
 - It **does not judge, score or rate** buyers' requests or the work, and gives no investment advice. The program does not judge quality either.

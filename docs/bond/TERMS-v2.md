@@ -67,7 +67,7 @@ The operator (a 2-of-3 Squads multisig) can pause new deals, hand over the role 
 
 ## 11. Fees and rent
 
-No program fee. Ordinary Solana network fees apply. The seller pays the rent for the deal and vault accounts and gets it back when the deal closes.
+No program fee. Ordinary Solana network fees apply. The seller pays the rent for the deal and vault accounts and gets it back only when the deal closes. Anyone may send a claim, but each claim pays only the recorded payout account of that side, and only that side can change it. If a payout account that is owed tokens is closed or frozen, that claim, the closing and the rent refund wait until it is usable again or replaced; there is no deadline that forces them. Extra tokens sent to the vault need a buyer claim to sweep them, even after acceptance.
 
 ## 12. Risks you accept
 

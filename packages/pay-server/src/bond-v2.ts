@@ -112,6 +112,13 @@ export function createBondSellerV2(cfg: BondSellerV2Config) {
     return out;
   }
   const readDeal = async (deal: string) => (await readDeals([deal])).get(deal) ?? null;
+  /** Token balance of the deal's vault (0 if the vault is closed or unreadable) */
+  const vaultAmount = async (deal: string): Promise<bigint> => {
+    try {
+      const v = await rpc<{ value: { amount: string } }>('getTokenAccountBalance', [v2.vaultPdaV2(new PublicKey(deal), program).toBase58(), { commitment: 'confirmed' }]);
+      return BigInt(v.value.amount);
+    } catch { return 0n; }
+  };
   async function send(ixs: TransactionInstruction[]): Promise<string> {
     const tx = new Transaction().add(...ixs);
     tx.recentBlockhash = await blockhash();
@@ -214,24 +221,37 @@ export function createBondSellerV2(cfg: BondSellerV2Config) {
       const j = await job(deal);
       return send([v2.sellerReleaseV2(refOf(j))]);
     },
-    /** Settles by time if needed and claims what is owed (buyer share first, then yours, which closes the deal). */
-    async settleAndClaim(deal: string): Promise<{ tx: string | null; outcome: string }> {
+    /**
+     * Settles by time if needed, then claims what is owed, each claim in its own transaction (buyer share first, then yours;
+     * the last one closes the deal and returns the rent to you). A buyer payout account that cannot receive tokens then
+     * blocks only the buyer claim, not settlement or your own claim. Tokens sent to the vault beyond the shares are swept
+     * to the buyer by a buyer claim (the vault balance is read for this). Throws only if nothing could be sent.
+     */
+    async settleAndClaim(deal: string): Promise<{ tx: string | null; outcome: string; txs: string[]; failed: string[] }> {
       const j = await job(deal);
-      const d = await readDeal(deal);
-      if (!d) return { tx: null, outcome: 'closed' };
+      let d = await readDeal(deal);
+      if (!d) return { tx: null, outcome: 'closed', txs: [], failed: [] };
       const r = refOf(j);
-      let ixs: TransactionInstruction[];
+      const txs: string[] = [];
+      const failed: string[] = [];
       let outcome: string;
-      if (d.state === 'Settled') { ixs = v2.claimsV2(r, d); outcome = d.outcome ?? 'Settled'; }
+      if (d.state === 'Settled') outcome = d.outcome ?? 'Settled';
       else {
-        const p = v2.settleAndClaimV2(r, d, await chainNow());
-        if (!p) throw new Error('not settleable yet');
-        ixs = p; outcome = v2.timeOutcomeV2(d, await chainNow())!.outcome;
+        const o = v2.timeOutcomeV2(d, await chainNow());
+        if (!o) throw new Error('not settleable yet');
+        outcome = o.outcome;
+        txs.push(await send([v2.settleV2(r)]));
+        d = await readDeal(deal);
+        if (!d) { await store.put({ ...j, settleTx: txs[txs.length - 1] }); return { tx: txs[txs.length - 1], outcome, txs, failed }; }
       }
-      if (!ixs.length) return { tx: null, outcome };
-      const tx = await send(ixs);
-      await store.put({ ...j, settleTx: tx });
-      return { tx, outcome };
+      const vault = await vaultAmount(deal);
+      for (const ix of v2.claimsV2(r, d, vault)) {
+        try { txs.push(await send([ix])); } catch (e) { failed.push((e as Error).message.slice(0, 300)); }
+      }
+      if (!txs.length && failed.length) throw new Error(`claims failed: ${failed.join(' | ')}`);
+      if (!txs.length) return { tx: null, outcome, txs, failed };
+      await store.put({ ...j, settleTx: txs[txs.length - 1], ...(failed.length ? { meta: { ...(j.meta as object), claimFailed: failed } } : {}) });
+      return { tx: txs[txs.length - 1], outcome, txs, failed };
     },
   };
 }

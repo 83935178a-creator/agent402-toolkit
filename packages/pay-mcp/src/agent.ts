@@ -10,6 +10,7 @@ import { A402_DEPRECATION_WARNING, chooseWithReason, domainCheck, evaluate, reso
 import type { EvmConfig } from './evm-config.js';
 import { EvmAuthorizationMismatch } from './evm-errors.js';
 import { checkReceipt, RECEIPT_HEADER } from './receipt.js';
+import { MAX_RESPONSE_BYTES, readCapped } from './read-capped.js';
 import { discoverySummary, type DiscoverySummary } from './discovery.js';
 import { MPP_NOT_PAID, mppOption, parseMppChallenges } from './mpp.js';
 import { withSmallest } from './units.js';
@@ -199,11 +200,19 @@ export function createAgent(d: AgentDeps) {
     const t = new TextDecoder().decode(buf).slice(0, 20_000);
     try { return JSON.parse(t); } catch { return t; }
   };
-  const readBody = async (res: Response) => parseBody(await res.arrayBuffer());
+  const readBody = async (res: Response) => parseBody(await readCapped(res, MAX_RESPONSE_BYTES));
   // network (CAIP-2) shows which chain each option is on, e.g. when a seller offers Solana and Base side by side
   const describe = (e: Evaluated) => ({ asset: e.asset, mint: e.requirement.asset, amount: e.requirement.amount, payTo: e.requirement.payTo, network: e.requirement.network as string, ok: e.ok, reasons: e.reasons });
   const host = (u: string) => { try { return new URL(u).host; } catch { return ''; } };
-  const record = (e: Omit<HistoryEntry, 'at'>) => d.history.add({ at: now().toISOString(), ...e });
+  // What the confirmation is for: method, the URL the payment is actually sent to (after any allowed redirect), and the body size and start
+  const describeRequest = (spec: RequestSpec, finalUrl: string) => {
+    const m = (spec.method ?? 'GET').toUpperCase();
+    const redirected = finalUrl !== spec.url ? ` (requested ${spec.url})` : '';
+    const body = spec.body ? `, body ${new TextEncoder().encode(spec.body).byteLength} bytes: ${JSON.stringify(spec.body.slice(0, 120))}${spec.body.length > 120 ? '…' : ''}` : '';
+    return `${m} ${finalUrl}${redirected}${body}`;
+  };
+  // URLs are cut to 2,048 characters in the history, so one caller cannot grow the history file with very long URLs
+  const record = (e: Omit<HistoryEntry, 'at'>) => d.history.add({ at: now().toISOString(), ...e, ...(typeof e.url === 'string' && e.url.length > 2048 ? { url: `${e.url.slice(0, 2048)}…` } : {}) });
 
   type Assessment =
     | { kind: 'refused'; refused: string }
@@ -238,6 +247,10 @@ export function createAgent(d: AgentDeps) {
     const usage = d.history.today(now());
     const evmNetwork = d.evm?.evmNetwork ?? null;
     const evs = pr.accepts.map((r) => evaluate(d.policy, r, usage, d.history.recipientToday(r.payTo, now()), evmNetwork));
+    // X402_ALLOWED_NETWORKS without solana (e.g. base only): Solana options are refused even if a Solana key is loaded
+    if (d.evm && !d.evm.allowedChains.includes('solana')) {
+      for (const e of evs) if (!isEvmRequirement(e.requirement)) { e.ok = false; e.reasons.push('network_not_allowed: solana (not in X402_ALLOWED_NETWORKS)'); }
+    }
     // Seller lock check, only for options that need it and passed every other rule (before signing)
     let lock: FetchOutcome['lock'];
     for (const e of evs) {
@@ -305,6 +318,9 @@ export function createAgent(d: AgentDeps) {
     if (!a.chosen) return { result: 'refused', reasons: ['no_option_passes_policy'], options, ...(a.lock ? { lock: a.lock } : {}), discovery, ...(a.bond ? { bond: a.bond } : {}), ...(a.attestation ? { attestation: a.attestation } : {}) };
     const quoteId = crypto.randomUUID();
     const r = a.chosen.requirement;
+    // Quotes expire after QUOTE_TTL_MS: drop expired ones and keep at most 1,000, so repeated quotes cannot grow memory without bound
+    for (const [k, v] of quotes) if (now().getTime() - v.at > QUOTE_TTL_MS) quotes.delete(k);
+    while (quotes.size >= 1_000) quotes.delete(quotes.keys().next().value as string);
     quotes.set(quoteId, { url: spec.url, asset: r.asset, amount: r.amount, payTo: r.payTo, network: r.network, at: now().getTime() });
     return { result: 'not_required', quoteId, options, ...(a.lock ? { lock: a.lock } : {}), payment: { asset: a.chosen.asset, mint: r.asset, amount: r.amount, payTo: r.payTo, network: r.network }, ...(a.choice ? { choice: a.choice } : {}), reasons: a.chosen.needsConfirmation ? ['will_ask_for_confirmation'] : [], discovery, ...(a.bond ? { bond: a.bond } : {}), ...(a.attestation ? { attestation: a.attestation } : {}) };
   }
@@ -339,7 +355,7 @@ export function createAgent(d: AgentDeps) {
     const wallet = onBase ? d.evmWallet ?? null : d.wallet;
     if (!wallet) return refuse('refused', [onBase ? 'evm_key_missing: set X402_EVM_KEY_PATH' : 'no_wallet: set X402_KEYPAIR_PATH']);
     if (a.chosen.needsConfirmation) {
-      const human = `Pay ${a.chosen.asset === 'USDC' ? `${a.chosen.usd} USDC${onBase ? ' on Base' : ''}` : withSmallest(r.amount, a.chosen.asset ?? 'tokens')} to ${r.payTo} for ${spec.url}?${a.chosen.asset === 'A402' ? ` (${A402_DEPRECATION_WARNING})` : ''}`;
+      const human = `Pay ${a.chosen.asset === 'USDC' ? `${a.chosen.usd} USDC${onBase ? ' on Base' : ''}` : withSmallest(r.amount, a.chosen.asset ?? 'tokens')} to ${r.payTo} for ${describeRequest(spec, a.finalUrl)}?${a.chosen.asset === 'A402' ? ` (${A402_DEPRECATION_WARNING})` : ''}`;
       const ans = await d.confirm(human).catch(() => 'unsupported' as const);
       if (ans === 'unsupported') return refuse('confirmation_required', ['confirmation_required: this client cannot ask for confirmation (MCP elicitation); payment not made']);
       if (ans === 'decline') return refuse('declined_by_user', ['declined_by_user']);
@@ -369,13 +385,29 @@ export function createAgent(d: AgentDeps) {
       const sent = await send({ ...spec, url: a.finalUrl }, { 'payment-signature': header }, false);
       if ('refused' in sent) { record({ ...base, ...pay, result: 'failed', reasons: [sent.refused], signed: true }); return { result: 'failed', reasons: [sent.refused] }; }
       res = sent.res;
-      buf = await res.arrayBuffer();
+      buf = await readCapped(res, MAX_RESPONSE_BYTES);
     } catch (e) {
       const msg = (e instanceof Error ? e.message : String(e)).slice(0, 200);
       const reasons = [`network_error_after_signing: ${msg}; the payment may have settled, check the seller or the chain before paying for this request again`];
       record({ ...base, ...pay, result: 'unknown', reasons, signed: true });
       return { result: 'unknown', reasons, payment: { asset: a.chosen.asset, mint: r.asset, amount: r.amount, payTo: r.payTo, network: r.network, ...(pid ? { paymentId: pid.id } : {}) } };
     }
+    // Everything below runs after a signed payment was sent and answered. Any unexpected error here must not skip the record,
+    // so it is caught and recorded as a signed payment with an unknown result (it still counts toward the caps)
+    // Narrowed values for the closure below (TypeScript does not keep narrowing inside it)
+    const chosen = a.chosen, paidUrl = a.finalUrl, assessed = a;
+    let recorded = false;
+    const recordSigned = (e: Omit<HistoryEntry, 'at'>) => { record(e); recorded = true; };
+    try {
+      return await afterSend();
+    } catch (err) {
+      const msg = (err instanceof Error ? err.message : String(err)).slice(0, 200);
+      const reasons = [`error_after_payment_response: ${msg}; the payment may have settled, check the seller or the chain before paying for this request again`];
+      if (!recorded) record({ ...base, ...pay, result: 'unknown', reasons, httpStatus: res.status, signed: true });
+      return { result: 'unknown', httpStatus: res.status, reasons, payment: { asset: a.chosen.asset, mint: r.asset, amount: r.amount, payTo: r.payTo, network: r.network, ...(pid ? { paymentId: pid.id } : {}) } };
+    }
+
+    async function afterSend(): Promise<FetchOutcome> {
     const body = parseBody(buf);
     if (res.ok) {
       const pr = res.headers.get('payment-response');
@@ -383,18 +415,19 @@ export function createAgent(d: AgentDeps) {
       try { tx = pr ? decodePaymentResponseHeader(pr).transaction : undefined; } catch { tx = undefined; }
       const rt = res.headers.get(RECEIPT_HEADER);
       const rc = rt
-        ? await checkReceipt(rt, { method: spec.method ?? 'GET', url: a.finalUrl, requestBody: spec.body, responseBody: buf, payment: { network: r.network, asset: r.asset, amount: r.amount, payTo: r.payTo, transaction: tx } })
+        ? await checkReceipt(rt, { method: spec.method ?? 'GET', url: paidUrl, requestBody: spec.body, responseBody: buf, payment: { network: r.network, asset: r.asset, amount: r.amount, payTo: r.payTo, transaction: tx } })
         : null;
       // token: the receipt as received, to keep as evidence or check later with verify_receipt
       const receipt = rc ? { signer: rc.signer, verified: rc.verified, reasons: rc.reasons, token: rc.token } : undefined;
-      record({ ...base, ...pay, result: 'paid', httpStatus: res.status, settlementTx: tx, signed: true, ...(receipt ? { receipt } : {}) });
+      recordSigned({ ...base, ...pay, result: 'paid', httpStatus: res.status, settlementTx: tx, signed: true, ...(receipt ? { receipt } : {}) });
       const near = nearLimits(d.policy, d.history.today(now()));
-      return { result: 'paid', httpStatus: res.status, body, payment: { asset: a.chosen.asset, mint: r.asset, amount: r.amount, payTo: r.payTo, network: r.network, settlementTx: tx, ...(pid ? { paymentId: pid.id } : {}) }, ...(a.choice ? { choice: a.choice } : {}), ...(a.lock ? { lock: a.lock } : {}), ...(receipt ? { receipt } : {}), ...(near.length ? { warnings: near } : {}) };
+      return { result: 'paid', httpStatus: res.status, body, payment: { asset: chosen.asset, mint: r.asset, amount: r.amount, payTo: r.payTo, network: r.network, settlementTx: tx, ...(pid ? { paymentId: pid.id } : {}) }, ...(assessed.choice ? { choice: assessed.choice } : {}), ...(assessed.lock ? { lock: assessed.lock } : {}), ...(receipt ? { receipt } : {}), ...(near.length ? { warnings: near } : {}) };
     }
     const reason = typeof body === 'object' && body && 'reason' in body ? String((body as { reason: unknown }).reason) : `http_${res.status}`;
     const result: PaymentResult = res.status === 402 ? 'rejected_by_server' : res.headers.get('x-payment-status') === 'not-settled' || res.status === 409 ? 'failed' : 'unknown';
-    record({ ...base, ...pay, result, reasons: [reason], httpStatus: res.status, signed: true });
+    recordSigned({ ...base, ...pay, result, reasons: [reason], httpStatus: res.status, signed: true });
     return { result, httpStatus: res.status, reasons: [reason], body };
+    }
   }
 
   // Opt-in pause: counts refused payment attempts in a row; quotes never count
