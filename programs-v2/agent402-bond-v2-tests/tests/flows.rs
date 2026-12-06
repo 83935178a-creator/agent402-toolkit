@@ -424,3 +424,53 @@ fn claims_and_accept_recheck_the_payout_owner() {
     send(&mut e.svm, &[ix], &p, &[]).unwrap();
     assert!(e.svm.get_account(&deal).map_or(false, |x| x.lamports > 0), "deal stays open while the seller is owed");
 }
+
+#[test]
+/// 210: no operator needed. After open, the admin pauses and nobody from the operator side acts again; the
+/// seller never marks one deal, the buyer stays silent on another, a named arbiter stays silent on a third.
+/// A stranger (not a party, not the admin, not the rent payer) still settles all three by time alone and
+/// pays both sides; every deal closes and nothing stays locked.
+fn no_operator_needed_deadlines_alone_end_every_deal() {
+    let mut e = setup();
+    let (s0, b0) = (bal(&e, &e.seller_ata), bal(&e, &e.buyer_ata));
+    let (d1, v1) = open(&mut e, 1, args()).unwrap(); // seller never marks
+    let a2 = Args { bps: 4_000, ..args() };
+    let (d2, v2) = open(&mut e, 2, a2).unwrap(); // marked, buyer silent
+    let a3 = Args { arbiter: Some(e.arbiter.pubkey()), arb_window: DAY, ..args() };
+    let (d3, v3) = open(&mut e, 3, a3).unwrap(); // marked, arbiter silent
+    // the operator pauses and is gone from here on
+    let ad = admin();
+    let mut data = D_SET_PAUSED.to_vec();
+    data.push(1);
+    let ix = Instruction { program_id: PROGRAM, accounts: vec![AccountMeta::new_readonly(ad.pubkey(), true), AccountMeta::new(config_pda(), false)], data };
+    let p = e.payer.insecure_clone();
+    send(&mut e.svm, &[ix], &p, &[&ad]).unwrap();
+    set_time(&mut e.svm, T0 + 10);
+    mark(&mut e, d2).unwrap(); // a pause never blocks a running deal
+    mark(&mut e, d3).unwrap();
+    let stranger = Keypair::new();
+    e.svm.airdrop(&stranger.pubkey(), 1_000_000_000).unwrap();
+    let settle_by = a3.deliver_by + a3.grace + a3.review + a3.arb_window + 1; // the latest of the three, fixed at open
+    set_time(&mut e.svm, settle_by - DAY - 1); // inside the arbiter window of deal 3
+    let early = Instruction { program_id: PROGRAM, accounts: decide_accounts(&e, d3, v3, &[]), data: D_SETTLE.to_vec() };
+    assert!(send(&mut e.svm, &[early], &stranger, &[]).is_err(), "the arbiter window is still open");
+    set_time(&mut e.svm, settle_by);
+    for (deal, vault, outcome) in [(d1, v1, 2u8), (d2, v2, 1), (d3, v3, 1)] {
+        let ix = Instruction { program_id: PROGRAM, accounts: decide_accounts(&e, deal, vault, &[]), data: D_SETTLE.to_vec() };
+        send(&mut e.svm, &[ix], &stranger, &[]).unwrap();
+        assert_eq!(deal_byte(&e, &deal, OFF_OUTCOME), Some(outcome));
+        for buyer in [false, true] {
+            if e.svm.get_account(&deal).map_or(true, |a| a.lamports == 0) { break; }
+            let to = if buyer { e.buyer_ata } else { e.seller_ata };
+            let ix = claim_ix(&e, deal, vault, to, buyer);
+            send(&mut e.svm, &[ix], &stranger, &[]).unwrap();
+        }
+        assert!(e.svm.get_account(&deal).map_or(true, |a| a.lamports == 0), "closed");
+        assert!(e.svm.get_account(&vault).map_or(true, |a| a.lamports == 0), "vault closed");
+    }
+    // deal 1: buyer gets deposit + bond (+3); deal 2: seller keeps bond + 40% of the deposit (+2); deal 3: neutral
+    assert_eq!(bal(&e, &e.seller_ata), s0 - 3 * U + 2 * U);
+    assert_eq!(bal(&e, &e.buyer_ata), b0 + 3 * U - 2 * U);
+    assert_eq!(total_locked(&e), 0);
+    assert_eq!(counter_u64(&e, 49), 0, "no open deals left");
+}
