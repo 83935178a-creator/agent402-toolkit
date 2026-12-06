@@ -61,11 +61,13 @@ Claude Code:
 ```bash
 claude mcp add a402-pay \
   -e X402_KEYPAIR_PATH="$HOME/.agent402/pay-wallet.json" \
-  -e X402_ALLOWED_DOMAINS=<api host you choose> \
-  -e X402_TRUSTED_PAY_TO=<that API's payTo address> \
+  -e X402_ALLOWED_DOMAINS="api.example.com" \
+  -e X402_TRUSTED_PAY_TO="PAYTO_ADDRESS_OF_THAT_API" \
   -e X402_MAX_USD=0.10 -e X402_MAX_USD_PER_DAY=1 \
   -- npx -y @agent402-dev/pay-mcp
 ```
+
+Replace `api.example.com` with the API host you choose and `PAYTO_ADDRESS_OF_THAT_API` with its `payTo` address (from `x402_quote`). `X402_MAX_USD` and `X402_MAX_USD_PER_DAY` default to 0.05 and 1 USDC when unset; a value that is not a number stops the server instead of falling back. Put an RPC URL that contains a key in `X402_RPC_URL`, not on the command line (shell history and process lists show command lines).
 
 Other MCP clients: same command and variables ([README](../packages/pay-mcp/README.md#connect)).
 
@@ -74,7 +76,7 @@ Other MCP clients: same command and variables ([README](../packages/pay-mcp/READ
 **3. Ask your agent**
 
 - "Use `x402_quote` on `<url>` and tell me the price and recipient." Nothing is signed.
-- "Fetch `<url>` with `x402_fetch`." It pays only if every rule passes and keeps a local log (`payment_history`, `spending_report`).
+- "Fetch `<url>` with `x402_fetch` and the `quoteId` from that quote." It pays only if every rule passes and the price and recipient still match the quote, and keeps a local log (`payment_history`, `spending_report`).
 
 To find APIs, use an x402 directory such as [x402scan](https://www.x402scan.com). The [seller directory](../directory) lists sellers of bonded jobs (`bond_find_sellers`); two of them are run by this toolkit's developer and are marked as such.
 
@@ -101,7 +103,7 @@ To find APIs, use an x402 directory such as [x402scan](https://www.x402scan.com)
 
 `amount` is in the token's smallest unit: USDC has 6 decimals, so `50000` is 0.05 USDC. You do not need to read this yourself; `x402_quote` shows it as `"amountDisplay": "0.05 USDC"`.
 
-**What do I need?** A wallet file on your machine (`init` above) holding a little USDC for the price and about 0.01 SOL for network fees, plus three settings: the API host in `X402_ALLOWED_DOMAINS`, its `payTo` address in `X402_TRUSTED_PAY_TO`, and your limits (`X402_MAX_USD`, `X402_MAX_USD_PER_DAY`). Without them every payment is refused.
+**What do I need?** A wallet file on your machine (`init` above) holding a little USDC for the price and about 0.01 SOL for network fees, plus three settings: the API host in `X402_ALLOWED_DOMAINS`, its `payTo` address in `X402_TRUSTED_PAY_TO`, and your limits (`X402_MAX_USD`, `X402_MAX_USD_PER_DAY`; 0.05 and 1 USDC when unset). Without the domain and the recipient every payment is refused.
 
 **In what order?**
 

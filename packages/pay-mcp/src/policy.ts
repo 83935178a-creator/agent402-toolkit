@@ -105,7 +105,13 @@ export interface PolicyEnv {
 }
 
 const list = (s?: string) => (s ?? '').split(',').map((x) => x.trim()).filter(Boolean);
-const num = (s: string | undefined, d: number) => (s && Number.isFinite(Number(s)) ? Number(s) : d);
+/** Unset or empty: the default. Set but not a non-negative number: refuse to start (a typo must not loosen a limit). */
+const num = (s: string | undefined, d: number, name = 'limit') => {
+  if (s === undefined || s.trim() === '') return d;
+  const v = Number(s.trim());
+  if (!Number.isFinite(v) || v < 0) throw new Error(`${name}=${JSON.stringify(s)} is not a number (for example 0.05); fix it or remove it to use the default ${d}`);
+  return v;
+};
 /** Integer in base units (positive only). null if missing or invalid */
 const atomic = (s: string | undefined): bigint | null => (s && /^\d+$/.test(s.trim()) && BigInt(s.trim()) > 0n ? BigInt(s.trim()) : null);
 const isAsset = (a: string): a is AssetSymbol => (ASSET_SYMBOLS as string[]).includes(a);
@@ -118,7 +124,10 @@ export const tokenEnv = (t: TokenSymbol) => ({
 });
 
 export function policyFromEnv(env: PolicyEnv): PayPolicy {
-  const network = env.X402_NETWORK === 'devnet' ? NETWORKS.devnet : NETWORKS.mainnet;
+  // Only "mainnet" or "devnet" (or unset = mainnet): a typo such as "Devnet" or "testnet" must not silently mean mainnet
+  const netIn = (env.X402_NETWORK ?? '').trim();
+  if (netIn && netIn !== 'mainnet' && netIn !== 'devnet') throw new Error(`X402_NETWORK=${JSON.stringify(env.X402_NETWORK)} is not "mainnet" or "devnet"`);
+  const network = netIn === 'devnet' ? NETWORKS.devnet : NETWORKS.mainnet;
   const m = DEFAULT_MINTS[network];
   const e = env as Record<string, string | undefined>;
   const mints = { USDC: env.X402_USDC_MINT ?? m.USDC, PREQ: env.X402_PREQ_MINT ?? m.PREQ, A402: env.X402_A402_MINT ?? m.A402 };
@@ -132,6 +141,7 @@ export function policyFromEnv(env: PolicyEnv): PayPolicy {
   const limitsFor = (t: TokenSymbol): TokenLimits => {
     const n = tokenEnv(t);
     const c = e[n.confirmAbove];
+    if (c !== undefined && c.trim() !== '' && !/^\d+$/.test(c.trim())) throw new Error(`${n.confirmAbove}=${JSON.stringify(c)} is not a whole number of smallest units`);
     return { perPayment: atomic(e[n.perPayment]), perDay: atomic(e[n.perDay]), confirmAbove: c && /^\d+$/.test(c.trim()) ? BigInt(c.trim()) : null };
   };
   const prefer = env.X402_PAY_WITH && isAsset(env.X402_PAY_WITH) ? env.X402_PAY_WITH : 'USDC';
@@ -141,10 +151,17 @@ export function policyFromEnv(env: PolicyEnv): PayPolicy {
     allowedDomains: list(env.X402_ALLOWED_DOMAINS).map((d) => d.toLowerCase()),
     trustedPayTo: list(env.X402_TRUSTED_PAY_TO),
     allowedAssets,
-    maxUsdPerPayment: num(env.X402_MAX_USD, 0.05),
-    maxPaymentsPerDay: num(env.X402_MAX_PAYMENTS_PER_DAY, 20),
-    maxUsdPerDay: num(env.X402_MAX_USD_PER_DAY, 1),
-    maxUsdPerRecipientPerDay: Number(env.X402_MAX_USD_PER_RECIPIENT_PER_DAY) > 0 ? Number(env.X402_MAX_USD_PER_RECIPIENT_PER_DAY) : null,
+    maxUsdPerPayment: num(env.X402_MAX_USD, 0.05, 'X402_MAX_USD'),
+    maxPaymentsPerDay: num(env.X402_MAX_PAYMENTS_PER_DAY, 20, 'X402_MAX_PAYMENTS_PER_DAY'),
+    maxUsdPerDay: num(env.X402_MAX_USD_PER_DAY, 1, 'X402_MAX_USD_PER_DAY'),
+    // Unset, empty or "off": no per-recipient cap. Anything else must be a positive number
+    maxUsdPerRecipientPerDay: (() => {
+      const s = (env.X402_MAX_USD_PER_RECIPIENT_PER_DAY ?? '').trim();
+      if (!s || s === 'off') return null;
+      const v = Number(s);
+      if (!Number.isFinite(v) || v <= 0) throw new Error(`X402_MAX_USD_PER_RECIPIENT_PER_DAY=${JSON.stringify(s)} is not a positive number (or "off")`);
+      return v;
+    })(),
     maxPreqPerRecipientPerDay: atomic(env.X402_MAX_PREQ_PER_RECIPIENT_PER_DAY_ATOMIC),
     lock: lockPolicyFromEnv(env),
     confirmAboveUsd: confirmAboveUsdOf(env.X402_CONFIRM_ABOVE_USD),

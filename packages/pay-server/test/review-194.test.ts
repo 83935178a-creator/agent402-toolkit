@@ -6,6 +6,8 @@ import * as client from '@agent402-dev/bond-client/v2';
 import { createBondSellerV2 } from '@agent402-dev/pay-server/bond-v2';
 import { memoryBondStore } from '@agent402-dev/pay-server/bond';
 import { pendingUnknownOpen, type BondV2Deps } from '@agent402-dev/pay-mcp/bond-v2';
+import { policyFromEnv } from '@agent402-dev/pay-mcp/policy';
+import { redactUrl } from '@agent402-dev/pay-mcp/history';
 
 const key = () => Keypair.generate().publicKey;
 const USDC = new PublicKey('EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v');
@@ -62,5 +64,26 @@ describe('194 buyer: no second open while an earlier one may still land', () => 
     expect(await pendingUnknownOpen(d([null]), key().toBase58())).toBeNull();
     const later = { ...d([null]), now: () => new Date('2026-12-06T10:05:00Z') } as unknown as BondV2Deps;
     expect(await pendingUnknownOpen(later, seller)).toBeNull();
+  });
+});
+
+
+describe('194 buyer settings fail closed', () => {
+  it('refuses a mistyped network or limit instead of falling back', () => {
+    expect(() => policyFromEnv({ X402_NETWORK: 'Devnet' })).toThrow(/X402_NETWORK/);
+    expect(() => policyFromEnv({ X402_NETWORK: 'testnet' })).toThrow(/X402_NETWORK/);
+    expect(policyFromEnv({ X402_NETWORK: 'devnet' }).network).not.toBe(policyFromEnv({}).network);
+    expect(() => policyFromEnv({ X402_MAX_USD: '0.01USD' })).toThrow(/X402_MAX_USD/);
+    expect(() => policyFromEnv({ X402_MAX_USD_PER_DAY: '0,10' })).toThrow(/X402_MAX_USD_PER_DAY/);
+    expect(() => policyFromEnv({ X402_MAX_PAYMENTS_PER_DAY: '5calls' })).toThrow(/X402_MAX_PAYMENTS_PER_DAY/);
+    expect(() => policyFromEnv({ X402_MAX_USD_PER_RECIPIENT_PER_DAY: 'ten' })).toThrow(/RECIPIENT/);
+    expect(policyFromEnv({ X402_MAX_USD_PER_RECIPIENT_PER_DAY: 'off' }).maxUsdPerRecipientPerDay).toBeNull();
+    expect(policyFromEnv({ X402_MAX_USD: '0.2', X402_MAX_USD_PER_DAY: '' })).toMatchObject({ maxUsdPerPayment: 0.2, maxUsdPerDay: 1 });
+    expect(() => policyFromEnv({ X402_CONFIRM_ABOVE_PREQ_ATOMIC: '1e6' } as never)).toThrow(/CONFIRM_ABOVE_PREQ/);
+  });
+  it('history URLs lose credentials, others stay exactly as given', () => {
+    expect(redactUrl('https://u:p@api.example.com/x?api_key=SECRET&q=1')).toBe('https://api.example.com/x?api_key=REDACTED&q=1');
+    expect(redactUrl('https://api.example.com')).toBe('https://api.example.com');
+    expect(redactUrl('bond:v2-open:Deal1')).toBe('bond:v2-open:Deal1');
   });
 });

@@ -52,6 +52,9 @@ export async function loadWallet(keyPath: string, policy: PayPolicy, rpcUrl?: st
       return sig;
     },
     async sign(resource, requirement, extensions) {
+      // The facilitator pays the network fee (extra.feePayer). A seller naming this wallet would make it pay fees outside the USD limits
+      const fp = (requirement.extra as Record<string, unknown> | undefined)?.feePayer;
+      if (fp === signer.address) throw new Error('fee_payer_is_this_wallet: the seller named this wallet as the fee payer; refused (nothing signed)');
       // extensions: only the payment-identifier echo (X402_PAYMENT_ID=on) and/or the bazaar echo (X402_DISCOVERY_ECHO=on); the official client copies them into the payload
       const payload = await client.createPaymentPayload({ x402Version: 2, resource, accepts: [requirement], ...(extensions ? { extensions } : {}) } as PaymentRequired);
       signed++;

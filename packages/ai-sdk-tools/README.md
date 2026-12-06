@@ -4,7 +4,7 @@ A pre-pay check for [AI SDK](https://ai-sdk.dev) agents that call x402 paid APIs
 
 `check402Tool()` gives the model one tool: it sends a single request to the paid endpoint **without a payment header**, reads the HTTP 402 answer the way a buyer's agent will, and returns what it found: payment format, network and asset, price, `payTo` and resource URL. Nothing is signed or paid and no key is read.
 
-Use it before any tool that pays, and do not pay when `fixes > 0`.
+Use it before any tool that pays, and do not pay when `fixes > 0` or when `fixes` is `null` (the check itself failed). `fixes: 0` means the 402 answer is well formed; it says nothing about the seller or the quality of what it sells, so keep your own allowlist and price limits.
 
 ## Install
 

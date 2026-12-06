@@ -40,6 +40,18 @@ export interface History {
 
 const EVM_USDC_ADDRESSES = new Set<string>(Object.values(EVM_USDC).map((u) => u.address));
 
+/** Drops user:password and the values of query parameters that look like credentials before a URL is stored. */
+export function redactUrl(u: string): string {
+  let x: URL;
+  try { x = new URL(u); } catch { return u; }
+  if (x.protocol !== 'http:' && x.protocol !== 'https:') return u;
+  let changed = false;
+  if (x.username || x.password) { x.username = ''; x.password = ''; changed = true; }
+  for (const k of [...x.searchParams.keys()]) if (/key|token|secret|sig|auth|pass|session|cred|code/i.test(k)) { x.searchParams.set(k, 'REDACTED'); changed = true; }
+  // Unchanged URLs are stored exactly as given
+  return changed ? x.toString() : u;
+}
+
 const FORBIDDEN_KEYS = ['secret', 'privateKey', 'keypair', 'paymentSignature', 'transaction', 'payload'];
 
 export function jsonlHistory(path: string, mints: () => { USDC: string; PREQ: string; A402: string }): History {
@@ -63,6 +75,7 @@ export function jsonlHistory(path: string, mints: () => { USDC: string; PREQ: st
   return {
     add(e) {
       for (const k of FORBIDDEN_KEYS) if (k in (e as object)) throw new Error(`history: refusing to store field ${k}`);
+      e = { ...e, url: redactUrl(e.url) };
       // Owner-only (the history holds URLs, recipients, amounts and receipts); modes apply when the folder or file is created
       mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
       appendFileSync(path, JSON.stringify(e) + '\n', { mode: 0o600 });

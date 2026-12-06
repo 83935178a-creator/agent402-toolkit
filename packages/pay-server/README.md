@@ -204,7 +204,7 @@ const handle = paidRouteHandler({
 ```
 - A request with no input gets the 402 (so clients and directories can read the price); a payment header with no input gets 400 and nothing is verified.
 - If `run` throws, the payment is **not settled** (`RequestRefused` → 422, any other error → 502).
-- `storageLedger()` keeps the payment ledger in your own key-value storage (for example a Durable Object), so a payment cannot be used twice across instances. Without it, the gate's in-memory ledger protects one process only.
+- `storageLedger()` keeps the payment ledger in your own key-value storage (for example a Durable Object), so a payment cannot be used twice across instances. This holds only if your storage provides the atomic `claim` (check-and-set in one step, as a Durable Object can); with plain get/put two simultaneous requests can both pass the check. Without it, the gate's in-memory ledger protects one process only.
 - USDC only. Optional `fromQuery` accepts GET `?…` input; optional `openapi(origin)` returns a document you can serve at `/openapi.json`.
 - Optional `plainPriceMessage: true` adds one plain sentence to the body of the unpaid 402, for clients that cannot pay and only show the error text (for example an MCP tool that relays it): `"Payment required: 0.05 USD per request, paid in USDC on Solana or Base. This endpoint uses x402 (HTTP 402); an x402-capable client or wallet can pay it. Nothing was charged."` Off when unset (the 402 is unchanged). The `PAYMENT-REQUIRED` header, the price and every payment check stay the same.
 - The [Workers template](https://github.com/agent402-dev/agent402-toolkit/tree/main/packages/pay-server/examples/bond-seller-worker) uses it to sell the same work as a Bond job and per request (`X402_PRICE_USD`).

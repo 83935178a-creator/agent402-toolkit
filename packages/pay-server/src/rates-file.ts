@@ -1,5 +1,6 @@
 // Node-only rate store: a single JSON file (keeps only the last 3 days of samples). Do not use on Workers (node:fs)
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, unlinkSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { DailyRate, PriceSample } from './pricing.js';
 import type { RateStore } from './rates.js';
@@ -13,9 +14,10 @@ export function fileRateStore(path: string, keepDays = 3): RateStore {
   };
   const write = (s: FileShape) => {
     mkdirSync(dirname(path), { recursive: true });
-    const tmp = `${path}.tmp`;
-    writeFileSync(tmp, JSON.stringify(s));
-    renameSync(tmp, path); // so the original is not corrupted if writing is interrupted
+    // Unpredictable name, created exclusively ('wx' does not follow a planted file or symlink), then renamed over the file
+    const tmp = `${path}.${randomBytes(8).toString('hex')}.tmp`;
+    try { writeFileSync(tmp, JSON.stringify(s), { flag: 'wx', mode: 0o600 }); renameSync(tmp, path); } // so the original is not corrupted if writing is interrupted
+    catch (e) { try { unlinkSync(tmp); } catch { /* not created */ } throw e; }
   };
   return {
     async addSample(x) {

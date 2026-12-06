@@ -107,7 +107,9 @@ const show = (a: BondAsset, v: bigint) => fmt(a, v);
 /** Deal.outcome byte for Accepted (bond-client OUTCOMES[0]). */
 const OUTCOME_ACCEPTED = 0;
 // Also an RPC that refused to send it (preflight failure, e.g. too little balance): nothing was sent
-const onChainFailure = (msg: string) => /^transaction \S+ failed: /.test(msg) || /^rpc sendTransaction: /.test(msg);
+// Also a preflight refusal (the simulation failed, so the RPC did not forward it). Other RPC errors stay "unknown":
+// a gateway may answer an error after forwarding the transaction
+const onChainFailure = (msg: string) => /^transaction \S+ failed: /.test(msg) || /^rpc sendTransaction: .*(simulation failed|Blockhash not found|insufficient (funds|lamports))/i.test(msg);
 /** An open with this seller ended "unknown" in the last 3 minutes: wait for it before opening another. */
 export async function pendingUnknownOpen(d: BondV2Deps, seller: string): Promise<string | null> {
   const since = (d.now?.() ?? new Date()).getTime() - 180_000;

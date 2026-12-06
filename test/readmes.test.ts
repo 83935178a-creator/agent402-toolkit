@@ -105,7 +105,7 @@ describe('pay-server README: check your own 402 without a wallet', () => {
     for (const v of new Set(sec.match(/X402_[A-Z_]+/g) ?? [])) expect(policy + server).toContain(v);
   });
   it('stated default per-payment limit matches pay-mcp', () => {
-    const m = policy.match(/maxUsdPerPayment: num\(env\.X402_MAX_USD, ([\d.]+)\)/);
+    const m = policy.match(/maxUsdPerPayment: num\(env\.X402_MAX_USD, ([\d.]+)[,)]/);
     expect(m).not.toBeNull();
     expect(sec).toContain(`default ${m![1]} USD`);
   });
