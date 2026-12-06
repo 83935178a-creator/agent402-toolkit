@@ -49,19 +49,29 @@ export interface BondJob {
  * /open requests cannot all pass one stale count. In one process a promise chain serializes it; with a store lock
  * (for example a Durable Object) the lock key "admission" also serializes it across instances.
  */
-export function admissionGate(store: BondJobStore) {
+export function admissionGate(store: BondJobStore, o: { timeoutMs?: number; maxQueue?: number } = {}) {
+  const timeoutMs = o.timeoutMs ?? 20_000, maxQueue = o.maxQueue ?? 20;
   let chain: Promise<unknown> = Promise.resolve();
+  let queued = 0;
+  const busy = () => Object.assign(new Error('busy, try again'), { status: 503 });
+  // One admission may take at most timeoutMs (a stuck RPC must not hold every later /open); the store lock lasts longer
+  const bounded = <T>(fn: () => Promise<T>) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    return Promise.race([fn(), new Promise<never>((_, rej) => { timer = setTimeout(() => rej(busy()), timeoutMs); })]).finally(() => clearTimeout(timer));
+  };
   return async <T>(fn: () => Promise<T>): Promise<T> => {
+    if (queued >= maxQueue) throw busy();
+    queued++;
     const run = async (): Promise<T> => {
-      if (!store.lock) return fn();
-      const until = Date.now() + 20_000;
-      while (!(await store.lock('admission', 60_000))) {
-        if (Date.now() > until) throw Object.assign(new Error('busy, try again'), { status: 503 });
+      if (!store.lock) return bounded(fn);
+      const until = Date.now() + timeoutMs;
+      while (!(await store.lock('admission', timeoutMs * 3))) {
+        if (Date.now() > until) throw busy();
         await new Promise((r) => setTimeout(r, 100));
       }
-      try { return await fn(); } finally { await store.unlock?.('admission'); }
+      try { return await bounded(fn); } finally { await store.unlock?.('admission'); }
     };
-    const p = chain.then(run, run);
+    const p = chain.then(run, run).finally(() => { queued--; });
     chain = p.catch(() => undefined);
     return p;
   };

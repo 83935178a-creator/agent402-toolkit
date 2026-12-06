@@ -304,18 +304,19 @@ export function createPaymentGate(c: GateConfig): PaymentGate {
       } catch (e) {
         const timeout = (e as Error).message === '__handler_timeout__';
         // Already paid on chain: keep the payment usable for one more try instead of releasing it
-        if (preSettled) { await ledger.markSettleUnknown(payment.key, payment.settleUnknownSince!); return json(timeout ? 504 : 502, { error: timeout ? 'handler_timeout' : 'handler_failed', message: 'The resource could not be produced. The payment is on chain; retry with the same PAYMENT-SIGNATURE.' }); }
+        if (preSettled) { await ledger.markSettleUnknown(payment.key, payment.settleUnknownSince!, preSettled.kind === 'paid' ? preSettled.settlement.transaction : undefined); return json(timeout ? 504 : 502, { error: timeout ? 'handler_timeout' : 'handler_failed', message: 'The resource could not be produced. The payment is on chain; retry with the same PAYMENT-SIGNATURE.' }); }
         // A timed-out handler may still be running: keep the claim (it lapses after 2 minutes) so the same payment cannot start it again meanwhile
         if (!timeout) await ledger.release(payment.key);
-        return json(timeout ? 504 : 502, { error: timeout ? 'handler_timeout' : 'handler_failed', message: `The resource could not be produced. The payment was not settled. ${NOT_CHARGED}${timeout ? ' The same payment can be retried after about 2 minutes.' : ''}` });
+        return json(timeout ? 504 : 502, { error: timeout ? 'handler_timeout' : 'handler_failed', message: `The resource could not be produced. The payment was not settled. ${NOT_CHARGED}${timeout ? ' Pay again with a new payment to retry.' : ''}` });
       } finally {
         if (timer) clearTimeout(timer);
       }
       if (res.status >= 400) {
-        if (preSettled) await ledger.markSettleUnknown(payment.key, payment.settleUnknownSince!);
+        if (preSettled) await ledger.markSettleUnknown(payment.key, payment.settleUnknownSince!, preSettled.kind === 'paid' ? preSettled.settlement.transaction : undefined);
         else await ledger.release(payment.key);
         const h = new Headers(res.headers);
-        h.set('x-payment-status', 'not-settled');
+        // Already paid on chain: say so (retry with the same PAYMENT-SIGNATURE), never "not settled"
+        h.set('x-payment-status', preSettled ? 'settled-not-delivered' : 'not-settled');
         return new Response(res.body, { status: res.status, headers: h });
       }
 

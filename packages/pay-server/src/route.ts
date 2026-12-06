@@ -68,7 +68,7 @@ export function storageLedger(s: LedgerStorage): X402Ledger {
       if (s.claim) return s.claim(k(key), now);
       const r = ledgerClaim(await s.get(k(key)), now); await s.put(k(key), r.next); return r.result;
     },
-    async markSettleUnknown(key, now) { await s.put(k(key), { state: 'settle_unknown', at: now }); },
+    async markSettleUnknown(key, now, tx) { await s.put(k(key), { state: 'settle_unknown', at: now, ...(tx ? { tx } : {}) }); },
     async fulfill(key, now) { await s.put(k(key), { state: 'fulfilled', at: now }); },
     async release(key) { const e = await s.get(k(key)); if (e?.state === 'in_progress') await s.delete(k(key)); },
   };

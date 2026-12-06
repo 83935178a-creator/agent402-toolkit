@@ -127,11 +127,11 @@ export interface X402Ledger {
   claim(key: string, nowMs: number): Promise<
     | { ok: true; state: 'new' }
     /** The result of the previous settle request is unknown; must be decided on-chain */
-    | { ok: true; state: 'settle_unknown'; since: number }
+    | { ok: true; state: 'settle_unknown'; since: number; tx?: string }
     | { ok: false; state: 'in_progress' | 'fulfilled' }
   >;
-  /** The settle request result is unknown (timeout, etc.) */
-  markSettleUnknown(key: string, nowMs: number): Promise<void>;
+  /** The settle request result is unknown (timeout, etc.). `tx`: a settlement already seen on chain for this payment (the work is still owed) */
+  markSettleUnknown(key: string, nowMs: number, tx?: string): Promise<void>;
   fulfill(key: string, nowMs: number): Promise<void>;
   /** Failed before settlement → release */
   release(key: string): Promise<void>;
@@ -146,7 +146,7 @@ export const SETTLE_UNKNOWN_EXPIRY_MS = 150_000;
 
 type LedgerEntry =
   | { state: 'in_progress'; at: number }
-  | { state: 'settle_unknown'; at: number }
+  | { state: 'settle_unknown'; at: number; tx?: string }
   | { state: 'fulfilled'; at: number };
 
 /** Ledger state transitions (shared by the Durable Object and memory implementations) */
@@ -156,7 +156,7 @@ export function ledgerClaim(e: LedgerEntry | undefined, nowMs: number) {
   if (e.state === 'in_progress' && nowMs - e.at < IN_PROGRESS_TTL_MS) return { next: e, result: { ok: false, state: 'in_progress' } as const };
   if (e.state === 'in_progress') return { next: { state: 'in_progress', at: nowMs } as LedgerEntry, result: { ok: true, state: 'new' } as const };
   // settle_unknown: claim as in progress, and also return the original time
-  return { next: { state: 'in_progress', at: nowMs } as LedgerEntry, result: { ok: true, state: 'settle_unknown', since: e.at } as const };
+  return { next: { state: 'in_progress', at: nowMs } as LedgerEntry, result: { ok: true, state: 'settle_unknown', since: e.at, ...(e.tx ? { tx: e.tx } : {}) } as const };
 }
 export type { LedgerEntry };
 
@@ -164,7 +164,7 @@ export function memoryX402Ledger(): X402Ledger {
   const m = new Map<string, LedgerEntry>();
   return {
     async claim(key, now) { const r = ledgerClaim(m.get(key), now); m.set(key, r.next); return r.result; },
-    async markSettleUnknown(key, now) { m.set(key, { state: 'settle_unknown', at: now }); },
+    async markSettleUnknown(key, now, tx) { m.set(key, { state: 'settle_unknown', at: now, ...(tx ? { tx } : {}) }); },
     async fulfill(key, now) { m.set(key, { state: 'fulfilled', at: now }); },
     async release(key) { if (m.get(key)?.state === 'in_progress') m.delete(key); },
   };
@@ -199,6 +199,8 @@ export interface VerifiedPayment {
   server: x402ResourceServer;
   /** If reprocessing a payment whose previous settlement result is unknown, its time */
   settleUnknownSince: number | null;
+  /** A settlement already seen on chain for this payment (the paid work was not delivered yet) */
+  settledTx?: string;
 }
 
 export type VerifyOutcome =
@@ -292,7 +294,7 @@ export async function verifyPaymentHeader(header: string, resourcePath: string, 
 
   const target = await facilitatorForFeePayer(d.cfg, (accepted.extra as Record<string, unknown>).feePayer, d.nowMs);
   if (!target) { await d.ledger.release(key); return { kind: 'unavailable', message: 'Could not reach the facilitator. No payment was taken.' }; }
-  const payment: VerifiedPayment = { key, payload, accepted, facilitator: target.facilitator, server: target.server, settleUnknownSince: claim.state === 'settle_unknown' ? claim.since : null };
+  const payment: VerifiedPayment = { key, payload, accepted, facilitator: target.facilitator, server: target.server, settleUnknownSince: claim.state === 'settle_unknown' ? claim.since : null, ...(claim.state === 'settle_unknown' && claim.tx ? { settledTx: claim.tx } : {}) };
 
   // Payment whose previous settlement result is unknown: do not verify again; decide on-chain in the settle step
   if (payment.settleUnknownSince !== null) return { kind: 'verified', payment };
@@ -321,7 +323,7 @@ export async function settleVerified(v: VerifiedPayment, d: ProcessDeps): Promis
   // A transaction counts only if it carries a signature from the buyer's own payment transaction: a facilitator (or anyone)
   // cannot point at an unrelated earlier payment to the same address
   const mine = new Set((() => { try { return presentSignatures((v.payload.payload as { transaction?: string })?.transaction ?? ''); } catch { return []; } })());
-  const ours = (tx: TxRecordWithInstructions) => tx.signatures.some((x) => mine.has(x));
+  const ours = (tx: TxRecordWithInstructions) => Array.isArray(tx.signatures) && tx.signatures.some((x) => mine.has(x));
   /** Not found on-chain → within the validity window, "result unknown" (awaiting recheck); after it, released as "not paid" */
   const unknown = async (facilitatorSaid?: string): Promise<SettleOutcome> => {
     const since = v.settleUnknownSince ?? d.nowMs;
@@ -355,6 +357,12 @@ export async function settleVerified(v: VerifiedPayment, d: ProcessDeps): Promis
 
   // Payment with an unknown previous result → decide on-chain only (do not settle again)
   if (v.settleUnknownSince !== null) {
+    // Already seen on chain before: read that transaction directly (no expiry: the payment landed, the work is owed)
+    if (v.settledTx) {
+      const known = await d.loadTx(v.settledTx).catch(() => null);
+      if (known && ours(known) && satisfies(known, accepted)) return fromChain(known);
+      if (!known) { await d.ledger.markSettleUnknown(key, v.settleUnknownSince, v.settledTx); return { kind: 'unavailable', message: 'The payment is on chain but could not be read right now. Retry with the same PAYMENT-SIGNATURE.' }; }
+    }
     const tx = await findSettledOnChain(v, d).catch(() => null);
     if (tx && satisfies(tx, accepted)) return fromChain(tx);
     return unknown();
@@ -378,7 +386,10 @@ export async function settleVerified(v: VerifiedPayment, d: ProcessDeps): Promis
     confirmed = await d.loadTx(settlement.transaction).catch(() => null);
     if (confirmed) break;
   }
+  // A reported transaction that is not this payment: look on chain for the buyer's own one before giving up
   if (confirmed && !(ours(confirmed) && satisfies(confirmed, accepted))) {
+    const own = await findSettledOnChain(v, d).catch(() => null);
+    if (own && satisfies(own, accepted)) return fromChain(own);
     await d.ledger.release(key);
     return { kind: 'payment_required', reason: 'onchain_mismatch', message: 'On-chain record shows the receiving address did not receive the required amount.' };
   }

@@ -22,6 +22,6 @@
     "access": "public"
   },
   "dependencies": {
-    "@agent402-dev/pay-server": "0.15.2"
+    "@agent402-dev/pay-server": "0.15.3"
   }
 }

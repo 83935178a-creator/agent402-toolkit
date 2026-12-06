@@ -137,7 +137,9 @@ export function registerBondV2WaitTask(server: McpServer, url: z.ZodTypeAny, dea
         return { task };
       }
       activeWaits.add(a.deal);
-      const task = await extra.taskStore.createTask({ ttl: lim.maxWaitMs + 600_000, pollInterval: d.pollIntervalMs ?? 5_000 });
+      let task: Awaited<ReturnType<typeof extra.taskStore.createTask>>;
+      try { task = await extra.taskStore.createTask({ ttl: lim.maxWaitMs + 600_000, pollInterval: d.pollIntervalMs ?? 5_000 }); }
+      catch (e) { activeWaits.delete(a.deal); throw e; }
       const store = extra.taskStore;
       // A plain call ends when its request is cancelled; a task call ends when the task is cancelled
       const cancelled = async () => { if (plain && extra.signal?.aborted) return true; try { return (await store.getTask(task.taskId)).status === 'cancelled'; } catch { return true; } };

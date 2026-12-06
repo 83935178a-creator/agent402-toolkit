@@ -54,8 +54,10 @@ export interface AgentDeps {
   confirm: (message: string) => Promise<ConfirmAnswer>;
   now?: () => Date;
   maxRedirects?: number;
-  /** Deadline for one HTTP request to a seller, body included (default 120000 ms) */
+  /** Deadline for one unpaid HTTP request to a seller, body included (default 120000 ms) */
   requestTimeoutMs?: number;
+  /** Deadline for the paid request, body included (default 600000 ms = 10 minutes) */
+  paidRequestTimeoutMs?: number;
   /** Read-only account reader for seller lock checks (getMultipleAccounts) */
   accounts?: AccountsFetcher;
   /** Networks settings (evmConfigFromEnv). Missing = Solana only: every Base (eip155) option is refused */
@@ -184,13 +186,13 @@ export function createAgent(d: AgentDeps) {
   }
 
   /** Follows redirects itself and checks the domain at each step */
-  async function send(spec: RequestSpec, extraHeaders: Record<string, string> = {}, follow = true): Promise<{ res: Response; finalUrl: string } | { refused: string }> {
+  async function send(spec: RequestSpec, extraHeaders: Record<string, string> = {}, follow = true, timeoutMs = d.requestTimeoutMs ?? 120_000): Promise<{ res: Response; finalUrl: string } | { refused: string }> {
     let url = spec.url;
     for (let hop = 0; hop <= (d.maxRedirects ?? 3); hop++) {
       const dc = domainCheck(d.policy, url);
       if (!dc.ok) return { refused: hop === 0 ? dc.reason : `redirect_to_disallowed_domain: ${dc.reason}` };
       // One deadline for the whole request including its body (the spending lock is held meanwhile)
-      const res = await d.fetch(url, { method: spec.method ?? 'GET', headers: { ...(spec.headers ?? {}), ...extraHeaders }, body: spec.body, redirect: 'manual', signal: AbortSignal.timeout(d.requestTimeoutMs ?? 120_000) });
+      const res = await d.fetch(url, { method: spec.method ?? 'GET', headers: { ...(spec.headers ?? {}), ...extraHeaders }, body: spec.body, redirect: 'manual', signal: AbortSignal.timeout(timeoutMs) });
       if (!follow || !REDIRECTS.has(res.status)) return { res, finalUrl: url };
       const loc = res.headers.get('location');
       if (!loc) return { res, finalUrl: url };
@@ -385,7 +387,8 @@ export function createAgent(d: AgentDeps) {
     let res: Response;
     let buf: ArrayBuffer;
     try {
-      const sent = await send({ ...spec, url: a.finalUrl }, { 'payment-signature': header }, false);
+      // The paid request may run the seller's work: a longer deadline (cutting it off after signing would lose the result)
+      const sent = await send({ ...spec, url: a.finalUrl }, { 'payment-signature': header }, false, d.paidRequestTimeoutMs ?? 600_000);
       if ('refused' in sent) { record({ ...base, ...pay, result: 'failed', reasons: [sent.refused], signed: true }); return { result: 'failed', reasons: [sent.refused] }; }
       res = sent.res;
       buf = await readCapped(res, MAX_RESPONSE_BYTES);

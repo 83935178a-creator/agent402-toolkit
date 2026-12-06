@@ -1,6 +1,6 @@
 // Payment history (JSONL, on the user's computer). Keys, payment signature headers and raw partially signed transactions are not stored.
 // Stored: time, URL, host, asset, amount, receiver, result, reason, settlement tx id (public on-chain record), seller's signed receipt if any
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { EVM_USDC, normalizePayTo } from './evm-policy.js';
 
@@ -58,6 +58,8 @@ export function jsonlHistory(path: string, mints: () => { USDC: string; PREQ: st
   const isUsdc = (mint: string | undefined, usdc: string) => !!mint && ((!!usdc && mint === usdc) || EVM_USDC_ADDRESSES.has(mint.toLowerCase()));
   const usdOf = (xs: HistoryEntry[], usdc: string) => xs.filter((e) => isUsdc(e.mint, usdc) && e.amount).reduce((s, e) => s + Number(e.amount) / 1e6, 0);
   const sumOf = (xs: HistoryEntry[], mint: string) => (mint ? xs.filter((e) => e.mint === mint && e.amount && /^\d+$/.test(e.amount)).reduce((s, e) => s + BigInt(e.amount!), 0n) : 0n);
+  // Existing history files from earlier versions are made owner-only too (the mode on create only covers new files)
+  try { if (existsSync(path)) chmodSync(path, 0o600); } catch { /* not supported on this file system: nothing to do */ }
   return {
     add(e) {
       for (const k of FORBIDDEN_KEYS) if (k in (e as object)) throw new Error(`history: refusing to store field ${k}`);
@@ -69,7 +71,8 @@ export function jsonlHistory(path: string, mints: () => { USDC: string; PREQ: st
     today(now = new Date()) {
       const xs = signedOn(now);
       const m = mints();
-      return { count: xs.length, usd: usdOf(xs, m.USDC), preq: sumOf(xs, m.PREQ), a402: sumOf(xs, m.A402) };
+      // Fee-only transactions (amount 0, e.g. Bond settle) are not payments: they do not use up X402_MAX_PAYMENTS_PER_DAY
+      return { count: xs.filter((e) => e.amount !== '0').length, usd: usdOf(xs, m.USDC), preq: sumOf(xs, m.PREQ), a402: sumOf(xs, m.A402) };
     },
     recipientToday(payTo, now = new Date()) {
       // 0x recipients compare case-insensitively (same address on Base); Solana addresses exactly as before

@@ -1,6 +1,6 @@
 {
   "name": "@agent402-dev/check-mcp",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "mcpName": "io.github.agent402-dev/a402-check-mcp",
   "private": true,
   "description": "MCP server (stdio) returning factual on-chain information about Solana token mints, with evidence addresses. No judgments or investment advice.",

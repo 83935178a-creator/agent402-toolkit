@@ -66,11 +66,16 @@ export function hostTextBlocked(host: string): string | null {
   if (h === 'localhost' || !h.includes('.') || LOCAL_SUFFIXES.some((s) => h.endsWith(s))) return 'private_address';
   return null;
 }
+const dnsCheckOff = () => (process.env.X402_DNS_CHECK ?? '').trim().toLowerCase() === 'off' || !!(process.env.HTTPS_PROXY || process.env.https_proxy || process.env.HTTP_PROXY || process.env.http_proxy);
+
 /** Why this host must not be asked (text, then DNS), or null. `lookup` replaces the resolver in tests */
 export async function publicHostProblem(host: string, lookup: (h: string) => Promise<{ address: string }[]> = (h) => dnsLookup(h, { all: true, verbatim: true })): Promise<string | null> {
   const h = host.toLowerCase().replace(/:\d+$/, '');
   const t = hostTextBlocked(h);
   if (t) return 'private_address';
+  // Behind an HTTP(S) proxy, or with fake-IP or split DNS, local answers do not show where the request goes: only the name rules apply.
+  // X402_DNS_CHECK=off turns the address check off on purpose.
+  if (dnsCheckOff()) return null;
   let addrs: { address: string }[];
   try { addrs = await lookup(h.replace(/\.$/, '')); } catch { return null; }
   return addrs.some((a) => !isPublicIp(a.address)) ? 'private_address' : null;

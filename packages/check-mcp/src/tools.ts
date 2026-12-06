@@ -29,8 +29,23 @@ const MAX_API_BODY = 65_536;
 async function readJson(res: Response): Promise<Record<string, unknown>> {
   const declared = Number(res.headers.get('content-length'));
   if (Number.isFinite(declared) && declared > MAX_API_BODY) { await res.body?.cancel().catch(() => undefined); return { error: 'response_too_large' }; }
-  const t = await res.text();
-  if (t.length > MAX_API_BODY) return { error: 'response_too_large' };
+  // Streamed with a byte count: an answer without content-length is cut at the limit, never read whole
+  let t = '';
+  if (res.body) {
+    const reader = res.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > MAX_API_BODY) { await reader.cancel().catch(() => undefined); return { error: 'response_too_large' }; }
+      chunks.push(value);
+    }
+    const all = new Uint8Array(total); let off = 0;
+    for (const c of chunks) { all.set(c, off); off += c.byteLength; }
+    t = new TextDecoder().decode(all);
+  }
   let v: unknown;
   try { v = JSON.parse(t); } catch { return { raw: t.slice(0, 500) }; }
   return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : { raw: JSON.stringify(v).slice(0, 500) };
@@ -67,7 +82,7 @@ export async function fullTool(d: ToolDeps, mint: string): Promise<ToolResult> {
 }
 
 export function createServer(d: ToolDeps): McpServer {
-  const server = new McpServer({ name: 'a402-check', version: '0.3.2' });
+  const server = new McpServer({ name: 'a402-check', version: '0.3.3' });
   server.tool(
     'token_check_summary',
     'Free factual check of a Solana token mint (items 1-4) via the hosted A402 Check API: mint authority, freeze authority, metadata update authority (Token-2022 and Metaplex), and Token-2022 extensions with their authority addresses. No API key needed; limited to 20 calls per IP per day. Returns facts and evidence addresses only — no judgments, ratings, or investment advice. Errors: HTTP 404 when no mint exists at the address, 429 when the daily limit is reached (remainingToday). For holders, liquidity locks and early buys use token_check.',

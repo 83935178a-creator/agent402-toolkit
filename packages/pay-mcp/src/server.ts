@@ -3,6 +3,7 @@
 //   X402_KEYPAIR_PATH  payment wallet key file (Solana CLI JSON). Without it, no payments (x402_quote only)
 //   X402_RPC_URL       RPC used to build payment transactions (public RPC if unset)
 //   X402_HISTORY_PATH  payment history JSONL (default ~/.agent402/payments.jsonl)
+//   X402_DNS_CHECK  off = skip the resolved-address check for requests outside the payment allowlist (netguard.ts; skipped behind HTTPS_PROXY)
 //   X402_ALLOWED_NETWORKS / X402_PREFER_NETWORK / X402_EVM_KEY_PATH  Base (EVM) per-request payments, off by default (evm-config.ts)
 //   X402_ATTESTATION_SIGNERS / X402_ATTESTATION_REQUIRED  check a caller-attached signed attestation about the receiver offline; off by default (attestation.ts)
 //   X402_PAUSE_AFTER_REFUSALS  after N refused payment attempts in a row, refuse every payment until restart; off by default (agent.ts)

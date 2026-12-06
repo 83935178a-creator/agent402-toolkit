@@ -7,12 +7,12 @@
     "source": "github",
     "subfolder": "packages/pay-mcp"
   },
-  "version": "0.20.3",
+  "version": "0.20.4",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@agent402-dev/pay-mcp",
-      "version": "0.20.3",
+      "version": "0.20.4",
       "transport": {
         "type": "stdio"
       },
@@ -230,6 +230,13 @@
         {
           "name": "X402_BOND_V2_ARBITERS",
           "description": "Agent402 Bond v2: arbiter addresses you accept, comma-separated. Default: deals with an arbiter refused.",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false
+        },
+        {
+          "name": "X402_DNS_CHECK",
+          "description": "off = do not check the addresses a host name resolves to (bond_find_sellers, verify_receipt sellerUrl). It is skipped anyway behind HTTPS_PROXY. Default on.",
           "isRequired": false,
           "format": "string",
           "isSecret": false

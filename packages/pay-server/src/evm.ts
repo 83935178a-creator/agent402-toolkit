@@ -49,6 +49,8 @@ const TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a
 const AUTHORIZATION_USED_TOPIC = '0x98de503528ee59b575ef0c0a2576a82497bfc029a5685b209e9ec333479b10a5';
 /** Blocks searched back for the AuthorizationUsed event (about 5 hours on Base; many RPCs cap one eth_getLogs at 10,000) */
 const AUTH_LOG_LOOKBACK = 9_000n;
+/** Blocks per eth_getLogs call (within the limits of common RPC plans) */
+const AUTH_LOG_WINDOW = 500n;
 const topicOf = (addr: string) => `0x${addr.slice(2).toLowerCase().padStart(64, '0')}`;
 
 const AUTHORIZATION_STATE = '0xe94a0102'; // authorizationState(address,bytes32)
@@ -69,16 +71,26 @@ export function rpcEvmChain(rpcUrl: string, f: typeof fetch = fetch): EvmChainRe
       if (!HEX20.test(asset) || !HEX20.test(from) || !HEX32.test(nonce) || !HEX20.test(to) || !/^\d+$/.test(value)) return null;
       const used = await reader.authorizationUsed(asset, from, nonce);
       if (used !== true) return used;
+      // The transaction that used the nonce is found from its AuthorizationUsed event, searched back in windows of
+      // AUTH_LOG_WINDOW blocks (many RPCs cap one eth_getLogs). When the RPC cannot search logs at all, fall back to
+      // "nonce used" (the earlier, weaker rule) instead of never deciding.
+      let logs: { transactionHash?: string; removed?: boolean }[] = [];
       try {
         const latest = BigInt(String(await call('eth_blockNumber', [])));
-        const fromBlock = latest > AUTH_LOG_LOOKBACK ? latest - AUTH_LOG_LOOKBACK : 0n;
-        const logs = (await call('eth_getLogs', [{ address: asset, fromBlock: `0x${fromBlock.toString(16)}`, toBlock: 'latest', topics: [AUTHORIZATION_USED_TOPIC, topicOf(from), nonce.toLowerCase()] }])) as { transactionHash?: string }[];
-        if (!Array.isArray(logs) || !logs.length) return null;
+        for (let end = latest, searched = 0n; searched < AUTH_LOG_LOOKBACK && !logs.length; searched += AUTH_LOG_WINDOW, end -= AUTH_LOG_WINDOW) {
+          const start = end >= AUTH_LOG_WINDOW ? end - AUTH_LOG_WINDOW + 1n : 0n;
+          const got = (await call('eth_getLogs', [{ address: asset, fromBlock: `0x${start.toString(16)}`, toBlock: `0x${end.toString(16)}`, topics: [AUTHORIZATION_USED_TOPIC, topicOf(from), nonce.toLowerCase()] }])) as { transactionHash?: string; removed?: boolean }[];
+          if (Array.isArray(got)) logs = got.filter((l) => !l.removed);
+          if (start === 0n) break;
+        }
+      } catch { return used; }
+      if (!logs.length) return null;
+      try {
         for (const l of logs) {
           if (typeof l.transactionHash !== 'string') continue;
-          const rc = (await call('eth_getTransactionReceipt', [l.transactionHash])) as { status?: string; logs?: { address?: string; topics?: string[]; data?: string }[] } | null;
+          const rc = (await call('eth_getTransactionReceipt', [l.transactionHash])) as { status?: string; logs?: { address?: string; topics?: string[]; data?: string; removed?: boolean }[] } | null;
           if (!rc || rc.status !== '0x1') continue;
-          const paid = (rc.logs ?? []).some((x) => (x.address ?? '').toLowerCase() === asset.toLowerCase() && x.topics?.[0] === TRANSFER_TOPIC
+          const paid = (rc.logs ?? []).some((x) => !x.removed && (x.address ?? '').toLowerCase() === asset.toLowerCase() && x.topics?.[0] === TRANSFER_TOPIC
             && x.topics?.[1]?.toLowerCase() === topicOf(from) && x.topics?.[2]?.toLowerCase() === topicOf(to) && typeof x.data === 'string' && /^0x[0-9a-fA-F]*$/.test(x.data) && BigInt(x.data === '0x' ? 0 : x.data) === BigInt(value));
           if (paid) return true;
         }
@@ -291,7 +303,10 @@ export function createEvmPaymentGate(c: EvmGateConfig): EvmPaymentGate {
         const used = await paidOnChain(auth);
         // false = no payment to us (unused, or spent on another transfer or cancelled). Refused once the authorization has expired;
         // before that it stays pending (an unused authorization can still land)
-        if (used === false && BigInt(auth.validBefore) * 1000n <= BigInt(now())) {
+        // Still undecided an hour after the authorization expired (for example the RPC never shows the event): treated as not paid
+        const expired = BigInt(auth.validBefore) * 1000n <= BigInt(now());
+        const longExpired = BigInt(auth.validBefore) * 1000n + 3_600_000n <= BigInt(now());
+        if ((used === false && expired) || (used === null && longExpired)) {
           await ledger.release(key);
           return refuse('payment_expired', 'This payment did not land on chain and has expired; please pay again.');
         }
