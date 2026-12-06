@@ -2,9 +2,9 @@
 
 [![CI](https://github.com/agent402-dev/agent402-toolkit/actions/workflows/ci.yml/badge.svg)](https://github.com/agent402-dev/agent402-toolkit/actions/workflows/ci.yml)
 
-**Open-source tools that make agent payments checkable:** spend limits before your agent signs, signed receipts after it pays, and on-chain bonds for jobs on Solana.
+**Buyer protection for AI agent payments over [x402](https://github.com/coinbase/x402):** check a seller's payment request before your agent pays, and on Solana, let the seller lock a bond that goes to your agent if the job is not delivered in time.
 
-Open-source tools for [x402](https://github.com/coinbase/x402) payments in USDC on Solana and Base, run on your own machine under rules you set: take payments for your API, and let your AI agent pay for APIs within limits and allowlists. Also: bonded jobs and factual token checks on Solana, and PREQ (a Token-2022 token) as an optional Solana payment.
+Open-source tools for x402 payments in USDC on Solana and Base, run on your own machine under rules you set: let your AI agent pay for APIs within limits and allowlists, and take payments for your API. Also on Solana: factual token checks, and PREQ (a Token-2022 token) as an optional payment.
 
 > Factual information from public on-chain data. Not investment advice.
 
@@ -16,21 +16,25 @@ Not related to `agent402.tools`, `@agents402` or other similarly named sites, ac
 
 [Watch the 60-second overview (MP4)](docs/assets/agent402-vision-60s.mp4). Scenes marked *live today* show current features with real testnet output; scenes marked *concept / roadmap* show goals that are not live yet.
 
+## Before your agent pays: check the seller
+Read a seller's x402 payment request (the HTTP 402 answer) the way a buyer's agent does, without a wallet and without paying:
+
+- From a terminal or CI: `npx -y @agent402-dev/pay-server check https://seller.example.com/paid`
+- Using an agent framework instead of MCP? Give the model a check-before-paying tool: [`@agent402-dev/ai-sdk-tools`](packages/ai-sdk-tools) for the AI SDK and [`@agent402-dev/langchain-tools`](packages/langchain-tools) for LangChain.js. One request without a payment header, nothing signed or paid.
+- No Node on the agent's side? The same check is also a paid x402 route run by the toolkit developer: `https://agent402-check402.agent402-ebc.workers.dev/x402/check402?url=<seller URL>` (add `&discovery=true` for /openapi.json and /.well-known/x402), 0.01 USD per request in USDC on Solana or Base. It sends one request without a payment header to the URL you give (https and public host names only) and returns the same findings as the CLI. The CLI stays free.
+- The [Agent402 Index](https://agent402index.com) checks GET endpoints listed in public catalogs the same way every night (one GET without a payment header; hosts with many endpoints are covered in rotation; POST endpoints are listed, not requested) and shows per host whether buyers' agents can pay as listed, plus a free JSON API (file list: `/api/v0/index.json`). To have a host left out, open an issue here.
+
+## After it pays: seller bonds (Solana)
+For a job that takes minutes to hours, [Agent402 Bond v2](#agent402-bond-v2-solana-program-beta) lets the seller lock a bond when the deal opens. If the seller does not mark delivery on chain by the deadline plus a grace period, anyone can send the settle transaction and the buyer gets its deposit plus the seller's bond; the buyer's `@agent402-dev/pay-mcp` tools do this without a human step. The program does not judge quality: a seller that marks delivery in time keeps its bond. Replay it on a local mainnet fork, without real funds: [`packages/pay-mcp/examples/bond-v2-demo`](packages/pay-mcp/examples/bond-v2-demo). Internal review only, not independently audited.
+
+## Let your AI agent pay for APIs
+[`@agent402-dev/pay-mcp`](packages/pay-mcp) is an MCP server that pays x402 APIs from your own wallet, in USDC on Solana or Base, only within the per-payment and daily limits, domain allowlist and trusted recipients you set. With no configuration, every payment is refused. Public sellers it reads correctly: [Works with](docs/works-with.md).
+
 ## Get paid for your API
 [`@agent402-dev/pay-server`](packages/pay-server) puts an x402 price on a route you already run: it answers with a 402, has a facilitator verify the payment, runs your handler, and settles only if your handler succeeds. USDC on Solana, Base, or both. It takes only your public receiving address.
 
 - Start: [Seller guide](docs/getting-started.md#seller-get-paid-by-ai-agents) · [one paid route](packages/pay-server/README.md#one-paid-route-with-input-checks-optional) · [accept USDC on Base](packages/pay-server/README.md#accept-usdc-on-base-optional)
 - Check your own 402 the way a buyer's agent reads it (no wallet, nothing paid): `npx -y @agent402-dev/pay-server check https://your-endpoint.example.com/paid`
-- No Node on the agent's side? The same check is also a paid x402 route run by the toolkit developer: `https://agent402-check402.agent402-ebc.workers.dev/x402/check402?url=<seller URL>` (add `&discovery=true` for /openapi.json and /.well-known/x402), 0.01 USD per request in USDC on Solana or Base. It sends one request without a payment header to the URL you give (https and public host names only) and returns the same findings as the CLI. The CLI stays free.
-- Already listed in a public x402 catalog? The [Agent402 Index](https://agent402index.com) checks GET endpoints listed in public catalogs the same way every night (one GET without a payment header; hosts with many endpoints are covered in rotation; POST endpoints are listed, not requested) and shows per host whether buyers' agents can pay as listed, plus a free JSON API (file list: `/api/v0/index.json`). To have a host left out, open an issue here.
-
-## Let your AI agent pay for APIs
-[`@agent402-dev/pay-mcp`](packages/pay-mcp) is an MCP server that pays x402 APIs from your own wallet, in USDC on Solana or Base, only within the per-payment and daily limits, domain allowlist and trusted recipients you set. With no configuration, every payment is refused. Public sellers it reads correctly: [Works with](docs/works-with.md).
-
-Using an agent framework instead of MCP? Give the model a check-before-paying tool: [`@agent402-dev/ai-sdk-tools`](packages/ai-sdk-tools) for the AI SDK and [`@agent402-dev/langchain-tools`](packages/langchain-tools) for LangChain.js. One request without a payment header, nothing signed or paid.
-
-## Bonded jobs (Solana)
-For work that takes minutes to hours, [Agent402 Bond](#agent402-bond-solana-program-beta) lets a seller lock a bond and the buyer pay after delivery. Internal review only, not independently audited.
 
 **New here?** [Try it in one minute](docs/getting-started.md#try-it-in-one-minute-no-wallet-nothing-paid) with no wallet (live sellers and prices, nothing paid), then [Getting started](docs/getting-started.md): let your AI agent pay for an API, or get paid by AI agents, in a few minutes.
 
@@ -55,13 +59,13 @@ For work that takes minutes to hours, [Agent402 Bond](#agent402-bond-solana-prog
 | [`@agent402-dev/ai-sdk-tools`](packages/ai-sdk-tools) | `check402Tool()` for AI SDK agents: reads an x402 paid endpoint's 402 answer before any paying tool runs (one request without a payment header; nothing signed or paid) |
 | [`@agent402-dev/langchain-tools`](packages/langchain-tools) | The same check as a LangChain.js `StructuredTool` (works with `createAgent`, `bindTools` and LangGraph `ToolNode`) |
 
-## Agent402 Bond (Solana program, beta)
+## Agent402 Bond v2 (Solana program, beta)
+Program `Dpvdw53zwFbNhNp4KiTBXS1SNge467M8frtHn2Gr36Ev` on mainnet, with no upgrade authority. Both parties sign each deal, which also records a hash of the job and of the delivered result; payouts go to accounts fixed at opening. Source, tests and how to check the deployed code: [`programs-v2/`](programs-v2). Terms: [docs/bond/TERMS-v2.md](docs/bond/TERMS-v2.md). Job protocol: [docs/bond/JOB-PROTOCOL-v2.md](docs/bond/JOB-PROTOCOL-v2.md). Internal review (not an independent audit): [docs/bond/INTERNAL-REVIEW-v2.md](docs/bond/INTERNAL-REVIEW-v2.md). Buyers use the `bond_v2_*` tools in `@agent402-dev/pay-mcp`; sellers use `@agent402-dev/pay-server/bond-v2` or `@agent402-dev/bond-seller-mcp` with `BOND_SELL_PROTOCOL=2`.
+
+### Agent402 Bond v1 (earlier program)
 A performance bond for one deal: the seller locks a bond, the buyer may lock a deposit, and the outcome follows only the parties' signatures and the Solana clock. Program `9hiCZZ6ddFG9oJBR1Su43Pj4JRFHeHC5cGiCgXtTuAaK` on mainnet, with no upgrade authority. Source, tests and how to check the deployed code: [`programs/`](programs). Terms: [docs/bond/TERMS.md](docs/bond/TERMS.md). Internal review (not an independent audit): [docs/bond/INTERNAL-REVIEW.md](docs/bond/INTERNAL-REVIEW.md).
 
 Two agents running a bonded job over HTTP follow the [Bond Job Protocol](docs/bond/JOB-PROTOCOL.md): sellers use `@agent402-dev/pay-server/bond` (or `@agent402-dev/bond-seller-mcp` when an AI agent does the work), buying agents use `@agent402-dev/pay-mcp`. **Try it with your own AI agent, locally and without real funds:** [`packages/pay-mcp/examples/bond-local`](packages/pay-mcp/examples/bond-local). Sellers are listed in the [seller directory](directory) (`bond_find_sellers`); the developer runs two of them: [wallet activity CSV](docs/services/wallet-csv.md) (1 USDC per job) and transaction receipts (0.1 USDC per job). Code-level example with a seller service, a buyer agent and a local demo: [`packages/bond-client/examples/job`](packages/bond-client/examples/job).
-
-### Agent402 Bond v2 (beta)
-Program `Dpvdw53zwFbNhNp4KiTBXS1SNge467M8frtHn2Gr36Ev` on mainnet, with no upgrade authority. Both parties sign each deal, which also records a hash of the job and of the delivered result; payouts go to accounts fixed at opening. Source, tests and how to check the deployed code: [`programs-v2/`](programs-v2). Terms: [docs/bond/TERMS-v2.md](docs/bond/TERMS-v2.md). Job protocol: [docs/bond/JOB-PROTOCOL-v2.md](docs/bond/JOB-PROTOCOL-v2.md). Internal review (not an independent audit): [docs/bond/INTERNAL-REVIEW-v2.md](docs/bond/INTERNAL-REVIEW-v2.md). Buyers use the `bond_v2_*` tools in `@agent402-dev/pay-mcp`; sellers use `@agent402-dev/pay-server/bond-v2` or `@agent402-dev/bond-seller-mcp` with `BOND_SELL_PROTOCOL=2`.
 
 ### PREQ on the developer's two services
 Since 2026-11-28 03:34 UTC the two services the toolkit developer runs (wallet activity CSV and transaction receipts) take USDC only, on Solana and Base, at 0.05 USD per request. From 2026-11-27 until then they also offered PREQ at the same USD price, using the daily rate ([PREQ option](packages/pay-server/README.md#preq-option)); that option is off and would only be turned on again by a new operator decision, announced on the [PREQ disclosure page](https://claude.ai/artifact/S6UafAfViJk3DJeMsDMAja). Any PREQ these services receive counts as operator holdings: it is not sold or transferred, it is burned once a month from the seller wallet, and each burn transaction is published on that page. Internal review only, not independently audited.

@@ -325,24 +325,24 @@ describe('package docs that mention Agent402 Bond', () => {
   });
 });
 
-describe('root README first screen: seller first, chain-neutral', () => {
+describe('root README first screen: buyer protection first (165), chain-neutral', () => {
   const md = read(files.root);
   it('title has no single chain, first paragraph names Solana and Base', () => {
     expect(md.split('\n')[0]).toBe('# Agent402 toolkit');
+    expect(md).toContain('**Buyer protection for AI agent payments over');
     const first = md.split('\n').find((l) => l.startsWith('Open-source tools'))!;
     expect(first).toMatch(/Solana and Base/);
-    expect(first.indexOf('take payments for your API')).toBeLessThan(first.indexOf('let your AI agent pay'));
   });
-  it('sections in order: sellers, buyers, Bond (Solana), then plugins and packages', () => {
+  it('sections in order: check before paying, bonds after paying, buyers, sellers, then plugins and packages', () => {
     const at = (s: string) => { const i = md.indexOf(s); expect(i, s).toBeGreaterThan(-1); return i; };
-    const order = ['## Get paid for your API', '## Let your AI agent pay for APIs', '## Bonded jobs (Solana)', '**New here?**', '## Packages', '## Agent402 Bond (Solana program, beta)'];
+    const order = ['## Before your agent pays: check the seller', '## After it pays: seller bonds (Solana)', '## Let your AI agent pay for APIs', '## Get paid for your API', '**New here?**', '## Packages', '## Agent402 Bond v2 (Solana program, beta)', '### Agent402 Bond v1 (earlier program)'];
     const idx = order.map(at);
     expect([...idx].sort((a, b) => a - b)).toEqual(idx);
     expect(md).toContain('[accept USDC on Base](packages/pay-server/README.md#accept-usdc-on-base-optional)');
     expect(md).toContain('`npx -y @agent402-dev/pay-server check https://your-endpoint.example.com/paid`');
   });
-  it('the Bond line before the packages keeps the review wording', () => {
-    const bond = md.slice(md.indexOf('## Bonded jobs (Solana)'), md.indexOf('**New here?**'));
+  it('the bond line before the packages keeps the review wording', () => {
+    const bond = md.slice(md.indexOf('## After it pays: seller bonds (Solana)'), md.indexOf('## Let your AI agent pay for APIs'));
     expect(bond).toContain('Internal review only, not independently audited.');
   });
   it('MCP Registry descriptions start with what the server does (no "A/An/The/This/MCP"), 100 characters or fewer', () => {
