@@ -70,7 +70,8 @@ export async function bondV2Reject(d: BondV2Deps, deal: string, reason?: unknown
   record(d, 'v2-reject', deal, { reasons: [`reason:${code}`, ...(n ? [`note:${n}`] : [])] }, st.mint);
   return {
     result: 'rejected' as const, deal, reason: code, machineCheckable: isMachineReason(code), ...(n ? { note: n } : {}),
-    expectedOutcome: st.state === 'Open' ? 'SellerDefault' as const : 'Unconfirmed' as const, settleAfter: v.settleAfter,
+    // Open: SellerDefault only if the seller does not mark in time; it still can until submitBy
+    expectedOutcome: st.state !== 'Open' ? 'Unconfirmed' as const : (await d.clock()) > BigInt(v.submitBy) ? 'SellerDefault' as const : 'SellerDefault_unless_delivered' as const, settleAfter: v.settleAfter,
     signed: false,
     next: st.state === 'Open'
       ? 'Nothing was signed. If the seller does not submit by submitBy, call bond_v2_settle after settleAfter: you get your deposit and the seller bond.'

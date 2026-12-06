@@ -52,7 +52,9 @@ describe('pay-mcp 8183-style job tools on Bond v2', () => {
     expect(added).toHaveLength(1);
     expect(added[0]).toMatchObject({ url: 'bond:v2-reject:Deal1', signed: false, reasons: ['reason:schema_mismatch', 'note:missing rows'] });
     expect(await bondV2Reject(deps(raw(2, T0 + 60n), T0, buyer.toBase58()).d, 'Deal1')).toMatchObject({ reason: 'other', machineCheckable: false });
-    expect(await bondV2Reject(deps(raw(1), T0, buyer.toBase58()).d, 'Deal1', 'not-a-code')).toMatchObject({ reason: 'other', expectedOutcome: 'SellerDefault' });
+    // 191: before the mark deadline the seller can still deliver
+    expect(await bondV2Reject(deps(raw(1), T0, buyer.toBase58()).d, 'Deal1', 'not-a-code')).toMatchObject({ reason: 'other', expectedOutcome: 'SellerDefault_unless_delivered' });
+    expect(await bondV2Reject(deps(raw(1), T0 + 7_201n, buyer.toBase58()).d, 'Deal1')).toMatchObject({ expectedOutcome: 'SellerDefault' });
     expect(await bondV2Reject(deps(raw(2, T0 + 60n), T0, seller.toBase58()).d, 'Deal1')).toMatchObject({ result: 'refused' });
     expect(await bondV2Reject(deps(raw(3, T0 + 60n), T0, buyer.toBase58()).d, 'Deal1')).toMatchObject({ result: 'refused' });
     expect(await bondV2Reject(deps(raw(2), T0, null).d, 'Deal1')).toMatchObject({ result: 'refused' });

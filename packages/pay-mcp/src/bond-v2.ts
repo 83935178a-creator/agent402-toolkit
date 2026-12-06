@@ -103,6 +103,10 @@ async function fetchQuote(d: BondV2Deps, url: string): Promise<{ quote: JobQuote
 }
 
 const show = (a: BondAsset, v: bigint) => fmt(a, v);
+/** The transaction reached the chain and failed there (no tokens moved), as opposed to an unknown outcome. */
+/** Deal.outcome byte for Accepted (bond-client OUTCOMES[0]). */
+const OUTCOME_ACCEPTED = 0;
+const onChainFailure = (msg: string) => /^transaction \S+ failed: /.test(msg);
 const PAYOUT_NOT_ATA = 'the seller payout account is not the seller\'s associated token account (an account the seller could close would block your acceptance)';
 
 /** bond_v2_quote: the seller's v2 terms and whether they pass this wallet's rules. Never signs. */
@@ -189,10 +193,11 @@ export async function bondV2Start(d: BondV2Deps, url: string, input: string) {
   reasons.push(...dailyCheck(d, a, t.buyerDeposit, quote.seller));
   if (reasons.length) { record(d, 'v2-open', deal, { amount: t.buyerDeposit.toString(), payTo: quote.seller, reasons }, a.mint); return { ...refused(reasons), deal }; }
 
+  const lockedUntil = new Date(Number(deliverBy + t.grace + t.reviewWindow + (t.arbiter ? t.arbiterWindow : 0n)) * 1000).toISOString();
   const ifNot = t.sellerShareBps > 0 ? `If you do not accept, the seller keeps ${t.sellerShareBps / 100}% of your deposit.` : 'If you do not accept, each side gets its own money back.';
   // Everything that decides who gets what, as the seller quoted it now (the quote is fetched again here, so a change since
   // bond_v2_quote shows up in this text before anything is signed).
-  const summary = `Open an Agent402 Bond v2 deal with seller ${quote.seller}${quote.description ? ` for "${quote.description.slice(0, 200)}"` : ''}: price ${show(a, t.price)}, your deposit ${show(a, t.buyerDeposit)} now, balance ${show(a, t.price - t.buyerDeposit)} only when you accept the work. Seller bond ${show(a, t.sellerBond)}. Delivery by ${new Date(Number(deliverBy) * 1000).toISOString()}, then ${hours(t.grace)} grace; after delivery you have ${hours(t.reviewWindow)} to review. ${ifNot}${t.arbiter ? ` Arbiter: ${t.arbiter}, who may split the locked funds within ${hours(t.arbiterWindow)} after the review window.` : ''} Seller payout account: ${quote.sellerPayout}.`;
+  const summary = `Open an Agent402 Bond v2 deal with seller ${quote.seller}${quote.description ? ` for "${quote.description.slice(0, 200)}"` : ''}: price ${show(a, t.price)}, your deposit ${show(a, t.buyerDeposit)} now, balance ${show(a, t.price - t.buyerDeposit)} only when you accept the work. Seller bond ${show(a, t.sellerBond)}. Delivery by ${new Date(Number(deliverBy) * 1000).toISOString()}, then ${hours(t.grace)} grace; after delivery you have ${hours(t.reviewWindow)} to review. ${ifNot}${t.arbiter ? ` Arbiter: ${t.arbiter}, who may split the locked funds within ${hours(t.arbiterWindow)} after the review window.` : ''} Seller payout account: ${quote.sellerPayout}. At the latest, the locked funds can be settled after ${lockedUntil}.`;
   const h = await askHuman(d, a, t.price, summary);
   if (h) { record(d, 'v2-open', deal, { amount: t.buyerDeposit.toString(), payTo: quote.seller, result: h.result === 'declined_by_user' ? 'declined_by_user' : 'confirmation_required' }, a.mint); return { ...h, deal }; }
   const sig = await d.signer.signBytes(p.message);
@@ -202,8 +207,22 @@ export async function bondV2Start(d: BondV2Deps, url: string, input: string) {
     return { result: 'opened' as const, deal, transaction: id, deposit: show(a, t.buyerDeposit), balanceOnAccept: show(a, t.price - t.buyerDeposit), deliverBy: new Date(Number(deliverBy) * 1000).toISOString(),
       next: 'Call bond_v2_result with the same url and this deal once the seller has delivered.' };
   } catch (e) {
-    record(d, 'v2-open', deal, { amount: t.buyerDeposit.toString(), payTo: quote.seller, signed: true, result: 'failed', reasons: [(e as Error).message] }, a.mint);
-    return { result: 'failed' as const, deal, reasons: [(e as Error).message] };
+    const msg = (e as Error).message;
+    // The transaction may have landed even though sending or confirming failed: look at the chain before calling it failed
+    const now2 = await readDeal(d, deal).catch(() => undefined);
+    if (now2) {
+      record(d, 'v2-open', deal, { amount: t.buyerDeposit.toString(), payTo: quote.seller, signed: true, result: 'paid', reasons: [msg] }, a.mint);
+      return { result: 'opened' as const, deal, transaction: null, deposit: show(a, t.buyerDeposit), balanceOnAccept: show(a, t.price - t.buyerDeposit), deliverBy: new Date(Number(deliverBy) * 1000).toISOString(),
+        next: 'The deal is on chain although confirmation failed. Call bond_v2_result with the same url and this deal once the seller has delivered.' };
+    }
+    if (onChainFailure(msg)) {
+      // Rejected on chain: no tokens moved
+      record(d, 'v2-open', deal, { amount: '0', payTo: quote.seller, signed: true, result: 'failed', reasons: [msg] }, a.mint);
+      return { result: 'failed' as const, deal, reasons: [msg] };
+    }
+    record(d, 'v2-open', deal, { amount: t.buyerDeposit.toString(), payTo: quote.seller, signed: true, result: 'unknown', reasons: [msg] }, a.mint);
+    return { result: 'unknown' as const, deal, reasons: [msg],
+      next: `Do not call bond_v2_start again yet: this open may still land. Check the deal with bond_v2_job_status for ${deal} in a minute (the seller-signed open expires within about two minutes).` };
   }
 }
 
@@ -224,7 +243,8 @@ async function fetchVerified(d: BondV2Deps, url: string, deal: string) {
   if ('refused' in q) return { kind: 'refused' as const, reasons: q.refused };
   if (q.quote.seller !== st.seller) return { kind: 'refused' as const, reasons: [`this URL belongs to seller ${q.quote.seller}, not to the deal's seller ${st.seller}`] };
   const origin = new URL(url).origin;
-  const expires = Math.floor(Date.now() / 1000) + 300;
+  // Chain time, which the seller checks against too: the two local clocks may differ
+  const expires = Number(await d.clock()) + 300;
   const signature = toBase64(await d.signer!.signBytes(deliverMessageV2(deal, origin, expires)));
   const r = await getJson(d, join(url, '/deliver'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ deal, expires, signature }) }, 300_000);
   if (r.status === 202) return { kind: 'working' as const };
@@ -277,6 +297,7 @@ export async function bondV2Accept(d: BondV2Deps, url: string, deal: string) {
   const now = await d.clock();
   const until = acceptOpenUntil(st);
   if (until === null || now > until) return refused(['the accept deadline has passed; call bond_v2_settle instead']);
+  if (now > until - 30n) return refused(['the accept deadline is less than 30 seconds away; the transaction would likely land too late']);
   const balance = st.price - st.buyerDeposit;
   const reasons = dailyCheck(d, a, balance, st.seller);
   if (reasons.length) { record(d, 'v2-accept', deal, { amount: balance.toString(), payTo: st.seller, reasons }, a.mint); return refused(reasons); }
@@ -293,9 +314,21 @@ export async function bondV2Accept(d: BondV2Deps, url: string, deal: string) {
     record(d, 'v2-accept', deal, { amount: balance.toString(), payTo: st.seller, signed: true, result: 'paid', settlementTx: id }, a.mint);
     return { result: 'accepted' as const, deal, transaction: id, balancePaid: show(a, balance), next: 'Anyone can now claim the seller share; bond_v2_settle does it and closes the deal.' };
   } catch (e) {
-    record(d, 'v2-accept', deal, { amount: balance.toString(), payTo: st.seller, signed: true, result: 'failed', reasons: [(e as Error).message] }, a.mint);
+    const msg = (e as Error).message;
+    const after = await readDeal(d, deal).catch(() => undefined);
+    if (after && after.state === 'Settled' && after.outcome === OUTCOME_ACCEPTED) {
+      // Landed (settled as Accepted) although confirmation failed
+      record(d, 'v2-accept', deal, { amount: balance.toString(), payTo: st.seller, signed: true, result: 'paid', settlementTx: tx.id, reasons: [msg] }, a.mint);
+      return { result: 'accepted' as const, deal, transaction: tx.id, balancePaid: show(a, balance), next: 'Anyone can now claim the seller share; bond_v2_settle does it and closes the deal.' };
+    }
+    if (onChainFailure(msg)) {
+      record(d, 'v2-accept', deal, { amount: '0', payTo: st.seller, signed: true, result: 'failed', reasons: [msg] }, a.mint);
+    } else {
+      record(d, 'v2-accept', deal, { amount: balance.toString(), payTo: st.seller, signed: true, result: 'unknown', reasons: [msg] }, a.mint);
+      return { result: 'unknown' as const, deal, transaction: tx.id, reasons: [msg], next: 'This acceptance may still land. Check the deal with bond_v2_job_status before calling bond_v2_accept again.' };
+    }
     const hint = canonical ? [] : ['the seller payout account was changed to one that is not its associated token account; if the seller closed it, acceptance cannot go through: after the review window bond_v2_settle closes the deal as Unconfirmed (you pay no balance and get back your deposit minus the agreed seller share)'];
-    return { result: 'failed' as const, deal, transaction: tx.id, reasons: [(e as Error).message, ...hint] };
+    return { result: 'failed' as const, deal, transaction: tx.id, reasons: [msg, ...hint] };
   }
 }
 

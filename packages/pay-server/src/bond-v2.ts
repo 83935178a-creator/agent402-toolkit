@@ -154,10 +154,15 @@ export function createBondSellerV2(cfg: BondSellerV2Config) {
   /** True if the on-chain deal is the one prepared for this job (parties, mint, payout, terms and job hash). */
   async function matches(deal: string, d: v2.DealV2) {
     const j = await job(deal);
-    return d.seller.equals(seller) && d.buyer.toBase58() === j.buyer && d.mint.equals(mint) && d.sellerPayout.equals(sellerPayout)
-      && String(d.price) === j.terms.price && String(d.sellerBond) === j.terms.sellerBond && String(d.buyerDeposit) === j.terms.buyerDeposit
-      && String(d.deliverBy) === j.terms.deliverBy && d.grace === t.grace && d.reviewWindow === t.reviewWindow && d.sellerShareBps === t.sellerShareBps
-      && (d.arbiter?.toBase58() ?? null) === (t.arbiter?.toBase58() ?? null) && d.arbiterWindow === t.arbiterWindow
+    // Every term is compared with what was stored when this open was prepared, not with the current configuration:
+    // changing the configuration must not orphan deals already open. The seller payout is not compared: only the seller
+    // can change it (set_payout), and the program checks its owner at every payment.
+    const jt = j.terms as unknown as Record<string, unknown>;
+    const same = (k: string, v: string) => String(jt[k] ?? '') === v;
+    return d.seller.equals(seller) && d.buyer.toBase58() === j.buyer && d.mint.equals(mint)
+      && same('price', String(d.price)) && same('sellerBond', String(d.sellerBond)) && same('buyerDeposit', String(d.buyerDeposit))
+      && same('deliverBy', String(d.deliverBy)) && same('grace', String(d.grace)) && same('reviewWindow', String(d.reviewWindow))
+      && same('sellerShareBps', String(d.sellerShareBps)) && (jt.arbiter ?? null) === (d.arbiter?.toBase58() ?? null) && same('arbiterWindow', String(d.arbiterWindow))
       && toHex(d.jobHash) === v2meta(j)!.jobHash;
   }
 
@@ -218,9 +223,18 @@ export function createBondSellerV2(cfg: BondSellerV2Config) {
       }
       const d = await readDeal(deal);
       if (!d || !(await matches(deal, d))) throw new Error('on-chain deal does not match the prepared job');
+      const oh = await outputHashV2(deal, fromHex(m.jobHash), status, result);
+      if (d.state === 'Marked') {
+        // The mark landed but was not recorded (e.g. confirmation timed out): if the chain holds the hash of this exact
+        // result, store and serve it (the ed25519 signature over the output hash is deterministic)
+        if (toHex(d.outputHash) !== toHex(oh)) throw new Error('cannot mark: the deal is marked with a different output hash');
+        const sig0 = toBase64(await cfg.signer.signMessage(outputMessageV2(deal, oh)));
+        const next0: V2Fields = { ...m, outputHash: toHex(oh), status, result, sellerSignature: sig0 };
+        await store.put({ ...j, markedAt: j.markedAt ?? new Date().toISOString(), meta: { ...(j.meta as object), v2: next0 } });
+        return { markTx: j.markTx ?? null, delivery: { deal, status, result, outputHash: toHex(oh), sellerSignature: sig0, markTx: j.markTx ?? null } };
+      }
       if (d.state !== 'Open') throw new Error(`cannot mark: deal is ${d.state}`);
       if ((await chainNow()) > v2.markDeadlineV2(d)) throw new Error('too late to mark: the mark deadline has passed');
-      const oh = await outputHashV2(deal, fromHex(m.jobHash), status, result);
       const sig = toBase64(await cfg.signer.signMessage(outputMessageV2(deal, oh)));
       const markTx = await send([v2.markDeliveredV2(refOf(j), oh)]);
       const next: V2Fields = { ...m, outputHash: toHex(oh), status, result, sellerSignature: sig };
@@ -323,7 +337,7 @@ export function bondJobServiceV2(o: BondJobV2Options) {
 
   async function finish(deal: string, d: v2.DealV2, status: JobStatusV2, result: string) {
     // With a non-refundable share and no arbiter, a failed job is released (the buyer gets the whole deposit back) instead of marked.
-    if (status === 'job_failed' && withShare) {
+    if (status === 'job_failed' && withShare && d.state === 'Open') {
       await s.release(deal);
       await patch(deal, { delivered: true, failed: true });
       return { status: 410, error: 'job_failed: the deal was released; each side gets its own money back' };
@@ -348,7 +362,8 @@ export function bondJobServiceV2(o: BondJobV2Options) {
         const d = known !== undefined ? known : (await s.readDeals([deal])).get(deal) ?? null;
         if (!d) return { status: 409, error: 'deal is not on chain' };
         if (!(await s.matches(deal, d))) return { status: 409, error: 'on-chain deal does not match the prepared job' };
-        if (d.state !== 'Open') return { status: 409, error: `deal is ${d.state}` };
+        // Marked with a stored result: the mark landed without being recorded; finish recovers it from the chain
+        if (d.state !== 'Open' && !(d.state === 'Marked' && meta.hasResult)) return { status: 409, error: `deal is ${d.state}` };
         if (meta.hasResult) return await finish(deal, d, meta.failed ? 'job_failed' : 'ok', meta.result ?? FAILED_TEXT);
         const attempts = meta.attempts ?? 0;
         const late = (await s.chainNow()) >= v2.markDeadlineV2(d) - GIVE_UP_BEFORE;
@@ -416,7 +431,7 @@ export function bondJobServiceV2(o: BondJobV2Options) {
         const j = await store.get(deal);
         if (!j) return json(404, { error: 'unknown deal' });
         const origin = (o.publicOrigin ?? url.origin).replace(/\/+$/, '');
-        if (!(await verifyDeliverSignatureV2(j.buyer, deal, origin, Number(b.expires), String(b.signature ?? '')))) return json(401, { error: 'bad or expired signature' });
+        if (!(await verifyDeliverSignatureV2(j.buyer, deal, origin, Number(b.expires), String(b.signature ?? ''), Number(await s.chainNow())))) return json(401, { error: 'bad or expired signature' });
         if (inflight.has(deal) && !metaOf(j).delivered) return json(202, { deal, status: 'working' });
         const r = await deliverJob(deal);
         if ('error' in r) return r.status === 202 ? json(202, { deal, status: 'working' }) : json(r.status, { error: r.error });
@@ -449,7 +464,7 @@ export function bondJobServiceV2(o: BondJobV2Options) {
           else out.push({ deal: j.deal, status: 'not_open' });
           continue;
         }
-        if (d.state === 'Open' && !meta.delivered) {
+        if ((d.state === 'Open' || (d.state === 'Marked' && meta.hasResult)) && !meta.delivered) {
           const r = await deliverJob(j.deal, d);
           out.push('error' in r ? { deal: j.deal, status: r.status === 202 ? 'working' : 'error', error: r.error } : { deal: j.deal, status: 'delivered' });
           continue;
