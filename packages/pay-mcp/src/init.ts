@@ -33,15 +33,9 @@ export async function initWallet(o: InitOptions = {}): Promise<InitResult> {
     seed.fill(0);
   }
   const usdc = policyFromEnv({ X402_NETWORK: network }).mints.USDC;
-  const connect = [
-    'claude mcp add a402-pay',
-    `-e X402_KEYPAIR_PATH="${path}"`,
-    ...(network === 'devnet' ? ['-e X402_NETWORK=devnet'] : []),
-    '-e X402_ALLOWED_DOMAINS=<api.example.com>',
-    '-e X402_TRUSTED_PAY_TO=<recipient address>',
-    '-e X402_MAX_USD=0.05 -e X402_MAX_USD_PER_DAY=1',
-    '-- npx -y @agent402-dev/pay-mcp',
-  ].join(' ');
+  const env: Record<string, string> = { X402_KEYPAIR_PATH: path, ...(network === 'devnet' ? { X402_NETWORK: 'devnet' } : {}), X402_MAX_USD: '0.05', X402_MAX_USD_PER_DAY: '1' };
+  const connect = ['claude mcp add a402-pay', ...Object.entries(env).map(([k, v]) => `-e ${k}="${v}"`), '-- npx -y @agent402-dev/pay-mcp'].join(' ');
+  const json = JSON.stringify({ mcpServers: { 'a402-pay': { command: 'npx', args: ['-y', '@agent402-dev/pay-mcp'], env } } }, null, 2).split('\n').map((l) => `   ${l}`).join('\n');
   const text = [
     `Created a payment wallet for @agent402-dev/pay-mcp (${network}).`,
     '',
@@ -57,13 +51,21 @@ export async function initWallet(o: InitOptions = {}): Promise<InitResult> {
     '   There is no seed phrase: copy the file to an offline place you control.',
     '   Never upload it, commit it to a repository or paste it into a chat.',
     '',
-    '3. Connect it (Claude Code shown). Payments stay refused until you set both allowlists:',
+    '3. Connect it to your agent. Claude Code:',
     `   ${connect}`,
-    '',
+    '   Claude Desktop, Cursor and other MCP clients (add to the client\'s MCP settings file):',
+    json,
     '   These limits allow at most 0.05 USDC per payment and 1 USDC per UTC day.',
+    '',
+    '4. Add the first seller. Ask your agent: "Use x402_trust on <the paid API URL>".',
+    '   It reads the price and the recipient without paying and adds the seller only after you approve it in the client',
+    '   (the client must support MCP elicitation; undo with x402_untrust). Or set the allowlists by hand:',
+    '   -e X402_ALLOWED_DOMAINS=<api.example.com> -e X402_TRUSTED_PAY_TO=<recipient address>',
+    '   Until a seller is added, every payment is refused.',
+    '',
+    '5. Pay: "Use x402_quote on <URL>, then x402_fetch with its quoteId." Check with wallet_status and payment_history.',
     '   Optional: X402_MAX_USD_PER_RECIPIENT_PER_DAY caps the daily total per recipient;',
     '   X402_CONFIRM_ABOVE_USD asks you before larger payments (needs a client that supports MCP elicitation).',
-    '   Check the wallet any time with the wallet_status tool.',
   ].join('\n');
   return { path, address, network, text };
 }

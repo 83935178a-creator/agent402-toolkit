@@ -10,6 +10,7 @@
 //   X402_PAYMENT_ID            'on': send an x402 payment-identifier when the seller's 402 declares it (Solana); off by default (agent.ts)
 //   X402_DISCOVERY_ECHO        'on': copy the seller's declared extensions.bazaar into the payment payload (catalog listing); off by default (agent.ts)
 //   X402_BOND_PREFER / X402_UNBONDED_CONFIRM_ABOVE_USD  check a 402 extensions.bond claim on chain, ask before paying above a threshold (a balance read is not a lock); off by default (bond-402.ts)
+//   X402_TRUST_FILE  sellers added with x402_trust after the human approves (default ~/.agent402/trusted.json; off = no trust tools)
 // Allowlists (X402_ALLOWED_DOMAINS, X402_TRUSTED_PAY_TO) default to empty = reject everything
 // Commands: init (create a dedicated payment wallet key file), export-csv (payment history as CSV), verify-receipt, help
 import { attestationPolicyFromEnv } from './attestation.js';
@@ -26,6 +27,7 @@ import { rpcClock } from './bond.js';
 import { bondPolicyFromEnv, bondRpc } from './bond-sign.js';
 import { initWallet } from './init.js';
 import { policyFromEnv } from './policy.js';
+import { applyTrust, fileTrustStore } from './trust.js';
 import { evmConfigFromEnv } from './evm-config.js';
 import { createPayServer } from './tools.js';
 import { bondV2PolicyFromEnv, resolveV2Program } from './bond-v2.js';
@@ -158,8 +160,13 @@ if (cmd === 'init') {
     })
     : null;
   const history = jsonlHistory(process.env.X402_HISTORY_PATH ?? DEFAULT_HISTORY, () => policy.mints);
+  // Sellers trusted with x402_trust (human-confirmed) are added to the allowlists; X402_TRUST_FILE=off turns this off
+  const envAllow = { domains: [...policy.allowedDomains], payTo: [...policy.trustedPayTo] };
+  const trustPath = process.env.X402_TRUST_FILE ?? join(homedir(), '.agent402', 'trusted.json');
+  const trust = trustPath === 'off' ? undefined : fileTrustStore(trustPath);
+  if (trust) { const n = applyTrust(policy, trust); if (n) console.error(`[a402-pay] ${n} seller(s) trusted with x402_trust (${trustPath})`); }
   const rpc = process.env.X402_RPC_URL ?? (policy.network.includes('EtWTRAB') ? 'https://api.devnet.solana.com' : 'https://api.mainnet-beta.solana.com');
-  await createPayServer({ policy, wallet, history, fetch, accounts: rpcAccounts(rpc), clock: rpcClock(rpc), bondPolicy: bondPolicyFromEnv(process.env), bondRpc: bondRpc(rpc),
+  await createPayServer({ policy, trust, envAllow, wallet, history, fetch, accounts: rpcAccounts(rpc), clock: rpcClock(rpc), bondPolicy: bondPolicyFromEnv(process.env), bondRpc: bondRpc(rpc),
     bondDirectoryUrl: directoryUrlFromEnv(process.env.X402_BOND_DIRECTORY_URL), readTx: rpcReadTx(rpc),
     bondV2Program: resolveV2Program(process.env, rpc), bondV2Policy: bondV2PolicyFromEnv(process.env),
     mcpTasks: mcpTasksFromEnv(process.env.X402_MCP_TASKS), evm, evmWallet, allowances: rpcAllowances(rpc),

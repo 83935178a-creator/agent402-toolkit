@@ -213,6 +213,8 @@ Node 20+. Without `X402_ALLOWED_DOMAINS` and `X402_TRUSTED_PAY_TO` every payment
 |---|---|
 | `x402_fetch` | Fetch a URL; pay only if the rules pass |
 | `x402_quote` | Show payment requirements and which rules pass; never signs; returns `quoteId`, and `discovery` (shape of the seller discovery metadata, never its text, including `inputMethod`: the request method its input example declares, and `signInWithX`: the 402 also asks for a wallet sign-in, which pay-mcp never does — a $0 option there stays refused; pay-mcp 0.15.2 or later; and `paymentIdentifier`: `optional`/`required` when the 402 declares the x402 payment-identifier extension, shown; pay-mcp sends a payment id on Solana only with `X402_PAYMENT_ID=on`) |
+| `x402_trust` | Add a seller after you approve it: reads the URL's 402 without paying, shows host, recipient and price (MCP elicitation) and only on an explicit yes adds the host to the allowed domains and the recipient to the trusted recipients, saved in `~/.agent402/trusted.json` (`X402_TRUST_FILE`; `off` hides these two tools). Never pays, never changes a limit; a client that cannot ask you gets `refused` with the settings to add by hand |
+| `x402_untrust` | Remove a seller added with `x402_trust` (settings from the environment are not changed) |
 | `wallet_status` | Address, balances, today's usage (count, USDC and any enabled token), limits, allowlists |
 | `payment_history` | Local log: time, URL, asset, amount, recipient, result, settlement transaction id (JSON, or CSV with `format: "csv"`) |
 | `spending_report` | Read only. Totals for a date range (UTC, default this month): per asset, by recipient, host and day; results; verified seller receipts; what is left of today's limits |

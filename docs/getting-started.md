@@ -52,7 +52,7 @@ The two sellers in the directory today are run by the toolkit developer, and are
 npx -y @agent402-dev/pay-mcp init
 ```
 
-It writes `~/.agent402/pay-wallet.json`, prints the address, and shows how to fund it. Send a few USDC and about 0.01 SOL for network fees. Keep only what you are willing to let the agent spend.
+It writes `~/.agent402/pay-wallet.json`, prints the address, and shows how to fund it. Send a few USDC; per-request payments need no SOL (the x402 facilitator pays the network fee). Bonded jobs need about 0.01 SOL for their network fees. Keep only what you are willing to let the agent spend. `init` also prints ready-to-paste settings for Claude Code, Claude Desktop and Cursor.
 
 **2. Connect it to your agent with your own rules**
 
@@ -75,6 +75,7 @@ Other MCP clients: same command and variables ([README](../packages/pay-mcp/READ
 
 **3. Ask your agent**
 
+- "Use `x402_trust` on `<url>`." It shows the host, the recipient and the price without paying, and adds the seller to the allowlists only after you approve it in your client (MCP elicitation; undo with `x402_untrust`). This replaces editing `X402_ALLOWED_DOMAINS` and `X402_TRUSTED_PAY_TO` by hand; your limits do not change.
 - "Use `x402_quote` on `<url>` and tell me the price and recipient." Nothing is signed.
 - "Fetch `<url>` with `x402_fetch` and the `quoteId` from that quote." It pays only if every rule passes and the price and recipient still match the quote, and keeps a local log (`payment_history`, `spending_report`).
 
@@ -103,7 +104,7 @@ To find APIs, use an x402 directory such as [x402scan](https://www.x402scan.com)
 
 `amount` is in the token's smallest unit: USDC has 6 decimals, so `50000` is 0.05 USDC. You do not need to read this yourself; `x402_quote` shows it as `"amountDisplay": "0.05 USDC"`.
 
-**What do I need?** A wallet file on your machine (`init` above) holding a little USDC for the price and about 0.01 SOL for network fees, plus three settings: the API host in `X402_ALLOWED_DOMAINS`, its `payTo` address in `X402_TRUSTED_PAY_TO`, and your limits (`X402_MAX_USD`, `X402_MAX_USD_PER_DAY`; 0.05 and 1 USDC when unset). Without the domain and the recipient every payment is refused.
+**What do I need?** A wallet file on your machine (`init` above) holding a little USDC for the price (no SOL for per-request payments; about 0.01 SOL for bonded jobs), plus three settings: the API host in `X402_ALLOWED_DOMAINS`, its `payTo` address in `X402_TRUSTED_PAY_TO`, and your limits (`X402_MAX_USD`, `X402_MAX_USD_PER_DAY`; 0.05 and 1 USDC when unset). Without the domain and the recipient every payment is refused.
 
 **In what order?**
 

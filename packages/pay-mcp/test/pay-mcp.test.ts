@@ -579,7 +579,7 @@ describe('pay-mcp init (local wallet key file)', () => {
   it('devnet: devnet USDC mint and X402_NETWORK=devnet in the connect line', async () => {
     const r = await initWallet({ path: join(mkdtempSync(join(tmpdir(), 'init-')), 'w.json'), network: 'devnet' });
     expect(r.text).toContain(`spl-token=${USDC}`);
-    expect(r.text).toContain('-e X402_NETWORK=devnet');
+    expect(r.text).toContain('-e X402_NETWORK="devnet"');
   });
 });
 

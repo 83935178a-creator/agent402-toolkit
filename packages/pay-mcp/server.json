@@ -7,12 +7,12 @@
     "source": "github",
     "subfolder": "packages/pay-mcp"
   },
-  "version": "0.20.8",
+  "version": "0.21.0",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@agent402-dev/pay-mcp",
-      "version": "0.20.8",
+      "version": "0.21.0",
       "transport": {
         "type": "stdio"
       },
@@ -230,6 +230,13 @@
         {
           "name": "X402_BOND_V2_ARBITERS",
           "description": "Agent402 Bond v2: arbiter addresses you accept, comma-separated. Default: deals with an arbiter refused.",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false
+        },
+        {
+          "name": "X402_TRUST_FILE",
+          "description": "File for sellers added with x402_trust after you approve them in the client (default ~/.agent402/trusted.json). off = the x402_trust and x402_untrust tools are not listed.",
           "isRequired": false,
           "format": "string",
           "isSecret": false

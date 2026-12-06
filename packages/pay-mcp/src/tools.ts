@@ -24,9 +24,14 @@ import { nearLimits, tokenEnv, type PayPolicy, type TokenSymbol } from './policy
 import { formatUnits } from './units.js';
 import { registerSkills } from './skills.js';
 import type { Wallet } from './wallet.js';
+import { trustSeller, untrustSeller, type TrustStore } from './trust.js';
 
 export interface PayServerDeps {
   policy: PayPolicy;
+  /** Sellers trusted from inside the agent (x402_trust, with human confirmation). Missing = the trust tools are not listed */
+  trust?: TrustStore;
+  /** Allowlists as set in the environment (x402_untrust never removes these) */
+  envAllow?: { domains: string[]; payTo: string[] };
   wallet: Wallet | null;
   history: History;
   fetch: typeof fetch;
@@ -127,7 +132,7 @@ export function formElicitationSupported(cap: unknown): boolean {
 }
 
 export function createPayServer(d: PayServerDeps): McpServer {
-  const server = new McpServer({ name: 'a402-pay', version: '0.20.8' }, d.mcpTasks ? taskServerOptions() : undefined);
+  const server = new McpServer({ name: 'a402-pay', version: '0.21.0' }, d.mcpTasks ? taskServerOptions() : undefined);
   const confirm = async (message: string): Promise<ConfirmAnswer> => {
     if (!formElicitationSupported(server.server.getClientCapabilities()?.elicitation)) return 'unsupported';
     try {
@@ -164,6 +169,21 @@ export function createPayServer(d: PayServerDeps): McpServer {
     req,
     async (a) => { const r = await agent.quote(a); return out(withUnits(r), r.result === 'refused'); },
   );
+  if (d.trust) {
+    const store = d.trust;
+    server.tool(
+      'x402_trust',
+      'Add a seller to the allowlists after the human approves it. Reads the URL\'s 402 without paying, shows the host, the recipient (payTo) and the price to the human (MCP elicitation) and, only on an explicit yes, adds the host to the allowed domains and the recipient to the trusted recipients, saved in a local file so it survives a restart. Never changes a limit and never pays. A client that cannot ask the human gets "refused" with the settings to add by hand. Undo with x402_untrust.',
+      { url: req.url, method: req.method, headers: req.headers, body: req.body },
+      async (a) => { const r = await trustSeller({ ...d, confirm, trust: store }, a); return out(r, !['trusted', 'already_trusted'].includes(r.result)); },
+    );
+    server.tool(
+      'x402_untrust',
+      'Remove a seller that was added with x402_trust (its domain and, if no other trusted seller uses it, its recipient). Settings from the environment (X402_ALLOWED_DOMAINS, X402_TRUSTED_PAY_TO) are not changed. Never pays.',
+      { domain: z.string().max(253).describe('Host as shown by x402_trust, for example "api.example.com".') },
+      async (a) => { const r = untrustSeller(d.policy, store, d.envAllow?.domains ?? [], d.envAllow?.payTo ?? [], a.domain); return out(r, r.result !== 'removed'); },
+    );
+  }
   server.tool(
     'wallet_status',
     'Read only. Payment wallet address, network, allowed networks (networks: Solana, and Base only if enabled), USDC and PREQ balances, payments signed today, and the configured limits and allowlists (including Agent402 Bond rules), with warnings when a limit is near, and any standing token allowance (an SPL delegate) on the token accounts of this wallet, which can move tokens outside these limits. Takes no input; never signs or pays. Call it first to see whether payments are configured and why a payment might be refused. For past payments use payment_history; for totals over a date range use spending_report.',
