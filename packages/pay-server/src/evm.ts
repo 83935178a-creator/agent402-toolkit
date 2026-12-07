@@ -12,7 +12,7 @@ import { decodePaymentSignatureHeader, encodePaymentRequiredHeader, encodePaymen
 import { HTTPFacilitatorClient, x402ResourceServer, type FacilitatorClient } from '@x402/core/server';
 import type { Network, PaymentPayload, PaymentRequirements, SettleResponse } from '@x402/core/types';
 import { ExactEvmScheme } from '@x402/evm/exact/server';
-import { memoryX402Ledger, sha256Hex, SUPPORTED_TIMEOUT_MS, withTimeLimit, type X402Ledger } from './x402.js';
+import { memoryX402Ledger, paidCacheControl, sha256Hex, SUPPORTED_TIMEOUT_MS, withTimeLimit, type X402Ledger } from './x402.js';
 import { discoveryProblems, type DiscoveryConfig } from './discovery.js';
 import { extensionsOf, type BondExtensionConfig } from './bond-ext.js';
 import type { PaymentInfo } from './gate.js';
@@ -386,6 +386,7 @@ export function createEvmPaymentGate(c: EvmGateConfig): EvmPaymentGate {
         try { await c.onSettled({ transaction: settlement.transaction, confirmation, bazaar: extensionResponseStatus(reported) }); } catch { /* record only */ }
       }
       const h = new Headers(res.headers);
+      paidCacheControl(h);
       h.set('payment-response', encodePaymentResponseHeader(settlement));
       h.set('x-payment-confirmation', confirmation);
       h.set('access-control-expose-headers', 'PAYMENT-RESPONSE, X-Payment-Confirmation');

@@ -13,6 +13,7 @@ import { tokenAmountFor, type DailyRate } from './pricing.js';
 import { RECEIPT_HEADER, SOURCE_HEADER, sha256Hex, signReceipt, sourceFromHeader, type ReceiptSigner } from './receipt.js';
 import { A402_DEPRECATION_WARNING, PREQ_DECIMALS, PREQ_MAINNET_MINT, PREQ_TOKEN_PROGRAM } from './preq.js';
 import {
+  paidCacheControl,
   buildRequirements, chooseFacilitator, facilitatorForFeePayer, memoryX402Ledger, paymentResponseHeader, settleVerified, verifyPaymentHeader, withTimeLimit,
   type Asset, type NamedFacilitator, type Offer, type ProcessDeps, type X402Config, type X402Ledger,
 } from './x402.js';
@@ -326,6 +327,7 @@ export function createPaymentGate(c: GateConfig): PaymentGate {
       if (s.kind === 'unavailable') return json(503, { error: 'settlement_pending', message: 'The settlement result is not known yet. Retry with the same PAYMENT-SIGNATURE shortly; it will be judged from the chain (if it settled you get the resource; if it never lands before it expires, no payment is taken).' });
       await ledger.fulfill(payment.key, now());
       const h = new Headers(res.headers);
+      paidCacheControl(h);
       h.set('payment-response', paymentResponseHeader(s.settlement));
       h.set('x-payment-confirmation', s.confirmation);
       h.set('access-control-expose-headers', 'PAYMENT-RESPONSE, X-Payment-Confirmation');

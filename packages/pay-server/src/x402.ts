@@ -403,3 +403,12 @@ export async function settleVerified(v: VerifiedPayment, d: ProcessDeps): Promis
 export function paymentResponseHeader(s: SettleResponse): string {
   return encodePaymentResponseHeader(s);
 }
+
+/**
+ * A paid response must not be stored by a shared cache (CDN, proxy): a cached copy would be served to the next caller
+ * without a payment. When the handler sets no Cache-Control, the gate sets `private, no-store`; a Cache-Control the
+ * handler sets itself is kept as is (its choice).
+ */
+export function paidCacheControl(h: Headers): void {
+  if (!h.has('cache-control')) h.set('cache-control', 'private, no-store');
+}

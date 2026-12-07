@@ -470,3 +470,39 @@ describe('paid request is matched against the facilitator the buyer signed for (
     expect(primary.calls.verify).toBe(0);
   });
 });
+
+// arXiv 2605.11781 ("Five Attacks on x402"), attack III: a paid response must not be kept by a shared cache,
+// and an ambiguous (duplicated) payment header must never reach the handler
+describe('paid responses and shared caches', () => {
+  it('a paid 200 gets Cache-Control: private, no-store when the handler sets none', async () => {
+    const s = await setup();
+    const { pr } = await first402(s.h);
+    const ok = await s.h(req({ 'payment-signature': sign(pr.accepts[0]) }));
+    expect(ok.status).toBe(200);
+    expect(ok.headers.get('cache-control')).toBe('private, no-store');
+  });
+  it('keeps a Cache-Control the handler set itself', async () => {
+    const s = await setup({ handler: async () => new Response('{}', { headers: { 'content-type': 'application/json', 'cache-control': 'private, max-age=60' } }) });
+    const { pr } = await first402(s.h);
+    const ok = await s.h(req({ 'payment-signature': sign(pr.accepts[0]) }));
+    expect(ok.status).toBe(200);
+    expect(ok.headers.get('cache-control')).toBe('private, max-age=60');
+  });
+  it('the 402 itself is not cacheable', async () => {
+    const s = await setup();
+    const r = await s.h(req());
+    expect(r.status).toBe(402);
+    expect(r.headers.get('cache-control')).toBe('no-store');
+  });
+  it('two payment-signature headers (merged by fetch into one value) are refused before the handler, nothing settled', async () => {
+    const s = await setup();
+    const { pr } = await first402(s.h);
+    const headers = new Headers();
+    headers.append('payment-signature', sign(pr.accepts[0]));
+    headers.append('payment-signature', sign(pr.accepts[0]));
+    const r = await s.h(new Request(req().url, { headers }));
+    expect(r.status).not.toBe(200);
+    expect(s.handlerCalls.n).toBe(0);
+    expect(s.facs[0].f.calls.settle).toBe(0);
+  });
+});

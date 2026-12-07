@@ -254,3 +254,25 @@ describe('paid route with Solana and Base', () => {
     await expect(paidRouteHandler(route, () => ({}))(new Request('https://s.example/x', { method: 'POST', body: '{}' }))).rejects.toThrow(/payTo/);
   });
 });
+
+// arXiv 2605.11781 ("Five Attacks on x402"), attacks I-B and III
+describe('pay-server evm gate: caches and preempted settlement', () => {
+  it('a paid 200 gets Cache-Control: private, no-store when the handler sets none', async () => {
+    const s = setup();
+    const p = pay(await accepted(s.h));
+    s.c.used.add(`${BUYER.toLowerCase()}|${p.authorization.nonce}`);
+    const r = await s.h(get({ 'payment-signature': p.header }));
+    expect(r.status).toBe(200);
+    expect(r.headers.get('cache-control')).toBe('private, no-store');
+  });
+  it('someone else submits the same authorization first (facilitator settle fails): the transfer still went to payTo, so the buyer gets the work, settled once', async () => {
+    const s = setup({ settle: 'fail' });
+    const p = pay(await accepted(s.h));
+    s.c.used.add(`${BUYER.toLowerCase()}|${p.authorization.nonce}`); // a third party used the authorization before the facilitator
+    const r = await s.h(get({ 'payment-signature': p.header }));
+    expect(r.status).toBe(200);
+    expect(r.headers.get('x-payment-confirmation')).toBe('confirmed');
+    expect(s.runs.n).toBe(1);
+    expect(s.f.calls.settle).toBe(1);
+  });
+});
