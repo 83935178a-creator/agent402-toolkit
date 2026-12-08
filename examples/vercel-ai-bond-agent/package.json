@@ -1,0 +1,22 @@
+{
+  "name": "vercel-ai-bond-agent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "tsx src/index.ts",
+    "typecheck": "tsc --ignoreConfig --noEmit --target ES2022 --module ESNext --moduleResolution bundler --strict --skipLibCheck --types node src/index.ts"
+  },
+  "dependencies": {
+    "@ai-sdk/mcp": "2.0.110",
+    "@ai-sdk/openai": "4.0.130",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "ai": "7.1.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "tsx": "4.23.15",
+    "typescript": "7.0.2"
+  }
+}
